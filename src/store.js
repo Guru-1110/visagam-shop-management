@@ -1,0 +1,405 @@
+import {
+  businessDay,
+  emptyData,
+  memoryStore,
+  post,
+} from "../functions/ledger.js";
+import { practiceData, practiceActor } from "./practice.js";
+export const freeShared = Boolean(import.meta.env.VITE_SUPABASE_URL);
+export const live =
+  freeShared || Boolean(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const shop = import.meta.env.VITE_SHOP_ID || "visagam";
+let database,
+  cloud,
+  session,
+  listener = () => {},
+  cache,
+  lastError = "";
+function openDb() {
+  if (!database)
+    database = new Promise((resolve, reject) => {
+      const r = indexedDB.open("visagam-fresh-v1", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("workspaces");
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+  return database;
+}
+async function io(key, value) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(
+      "workspaces",
+      value === undefined ? "readonly" : "readwrite",
+    );
+    const s = tx.objectStore("workspaces");
+    const r = value === undefined ? s.get(key) : s.put(value, key);
+    tx.oncomplete = () => resolve(r.result);
+    tx.onabort = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+const key = (a) =>
+  (freeShared ? import.meta.env.VITE_SUPABASE_URL + "|" : "") +
+  [a.shop, a.uid, a.device].join("|");
+let serial = Promise.resolve();
+function lock(id, fn) {
+  if (navigator.locks) return navigator.locks.request("visagam:" + id, fn);
+  const task = serial.then(fn);
+  serial = task.catch(() => {});
+  return task;
+}
+const channel =
+  typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel("visagam-ledger")
+    : null;
+if (channel)
+  channel.onmessage = async (e) => {
+    if (session && e.data === key(session)) {
+      cache = await io(e.data);
+      listener();
+    }
+  };
+export const snapshot = () => ({ session, cache, live, lastError });
+export function subscribe(fn) {
+  listener = fn;
+  return () => {
+    listener = () => {};
+  };
+}
+export function deviceFor(uid) {
+  const entry = "visagam-device-" + uid;
+  let device = localStorage.getItem(entry);
+  if (!device) {
+    device = crypto.randomUUID();
+    localStorage.setItem(entry, device);
+  }
+  return device;
+}
+export async function firebaseClient() {
+  if (!cloud) {
+    cloud = (async () => {
+      if (freeShared) return (await import("./freeClient.js")).freeClient();
+      const [{ initializeApp }, authApi, fnsApi] = await Promise.all([
+        import("firebase/app"),
+        import("firebase/auth"),
+        import("firebase/functions"),
+      ]);
+      const app = initializeApp({
+        projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+        authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+        apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+        appId: import.meta.env.VITE_FIREBASE_APP_ID,
+      });
+      const auth = authApi.getAuth(app),
+        fns = fnsApi.getFunctions(app, "asia-south1");
+      if (import.meta.env.VITE_USE_EMULATORS === "true") {
+        authApi.connectAuthEmulator(auth, "http://127.0.0.1:9099", {
+          disableWarnings: true,
+        });
+        fnsApi.connectFunctionsEmulator(fns, "127.0.0.1", 5001);
+      }
+      return {
+        auth,
+        authApi,
+        call: (n, p) =>
+          fnsApi
+            .httpsCallable(
+              fns,
+              n,
+            )(p)
+            .then((r) => r.data),
+      };
+    })();
+  }
+  return cloud;
+}
+async function save(value) {
+  const k = key(value.actor);
+  await io(k, value);
+  if (session && key(session) === k) {
+    cache = value;
+    listener();
+  }
+  channel?.postMessage(k);
+}
+export async function init() {
+  if (!live) {
+    session = practiceActor;
+    await lock(key(session), async () => {
+      cache = await io(key(session));
+      if (!cache) {
+        cache = {
+          actor: session,
+          data: await practiceData(),
+          queue: [],
+          updated: Date.now(),
+        };
+        await save(cache);
+      }
+    });
+    listener();
+    return;
+  }
+  const { auth, authApi } = await firebaseClient();
+  authApi.onAuthStateChanged(auth, async (user) => {
+    cache = null;
+    session = null;
+    lastError = "";
+    listener();
+    if (!user) return;
+    const actor = { shop, uid: user.uid, device: deviceFor(user.uid) };
+    session = actor;
+    cache = await io(key(actor));
+    if (cache) session = cache.actor;
+    listener();
+    await sync();
+  });
+}
+export async function login(email, password) {
+  const { auth, authApi } = await firebaseClient();
+  await authApi.signInWithEmailAndPassword(auth, email, password);
+}
+export async function logout() {
+  const { auth, authApi } = await firebaseClient();
+  await authApi.signOut(auth);
+}
+const offlineTypes = [
+  "sale",
+  "receipt",
+  "handover",
+  "payout",
+  "deliver",
+  "trip",
+  "discrepancy",
+  "count",
+  "wage",
+  "markBook",
+  "submitDevice",
+];
+export function nextReceipt(value, book) {
+  const b = value?.data.books[book];
+  if (!b) return null;
+  let last = Math.max(b.start - 1, b.last, value.slipCounters?.[book] || 0);
+  for (const event of value.queue)
+    if (event.p.book === book && Number.isInteger(event.p.serial))
+      last = Math.max(last, event.p.serial);
+  return last < b.end ? last + 1 : null;
+}
+function localCheck(data, queue, e) {
+  if (e.type === "sale" && e.offline) {
+    const p = e.p,
+      amount =
+        Math.round((p.rate * p.quantity) / 1000) +
+        (p.tax || 0) +
+        (p.delivery || 0) -
+        (p.paid || 0);
+    if (amount > 0) {
+      const r = data.reservations[p.reserve],
+        prior = queue
+          .filter(
+            (x) =>
+              x.type === "sale" &&
+              x.p.reserve === p.reserve &&
+              x.state !== "rejected",
+          )
+          .reduce(
+            (s, x) =>
+              s +
+              Math.round((x.p.rate * x.p.quantity) / 1000) +
+              (x.p.tax || 0) +
+              (x.p.delivery || 0) -
+              (x.p.paid || 0),
+            0,
+          );
+      if (
+        !r ||
+        r.device !== e.device ||
+        r.day !== e.day ||
+        r.customer !== p.customer ||
+        amount > r.remaining - prior
+      )
+        throw Error("Insufficient offline credit allowance");
+    }
+  }
+  if (e.type === "trip" && e.offline && e.p.route === "Godown → customer") {
+    const r = data.stockHolds[e.p.reserve];
+    const used = queue
+      .filter(
+        (x) =>
+          x.type === "trip" &&
+          x.p.reserve === e.p.reserve &&
+          x.state !== "rejected",
+      )
+      .reduce((n, x) => n + x.p.quantity, 0);
+    if (
+      !r ||
+      r.device !== e.device ||
+      r.day !== e.day ||
+      r.material !== e.p.material ||
+      r.remaining - used < e.p.quantity
+    )
+      throw Error("Insufficient offline stock reservation");
+  }
+  if (e.type === "receipt" || (e.type === "sale" && e.p.paid > 0)) {
+    const p = e.p,
+      b = data.books[p.book];
+    if (
+      !b ||
+      b.collector !== e.uid ||
+      p.serial < b.start ||
+      p.serial > b.end ||
+      b.used[p.serial] ||
+      queue.some(
+        (x) =>
+          x.p.book === p.book &&
+          x.p.serial === p.serial &&
+          x.state !== "rejected",
+      )
+    )
+      throw Error("Check the assigned receipt book and unused slip number");
+  }
+}
+export async function submit(type, p, day = businessDay(), attachment = null) {
+  if (!session || !cache) throw Error("Open an authorised workspace first");
+  const a = { ...session },
+    id = crypto.randomUUID();
+  const offline = !navigator.onLine;
+  if (offline && !offlineTypes.includes(type))
+    throw Error("This action requires a connection");
+  const event = {
+    id,
+    type,
+    p,
+    day,
+    shop: a.shop,
+    uid: a.uid,
+    device: a.device,
+    offline,
+    attachment,
+    created: Date.now(),
+  };
+  let result;
+  let issued;
+  await lock(key(a), async () => {
+    const value = await io(key(a));
+    if (type === "receipt" || (type === "sale" && p.paid > 0)) {
+      const book = value.data.books[p.book],
+        serial = nextReceipt(value, p.book);
+      if (!book || serial == null)
+        throw Error("Assign a receipt book with unused numbers first");
+      if (book.issuingDevice && book.issuingDevice !== a.device)
+        throw Error("Choose this device’s receipt book");
+      if (live && offline && !book.issuingDevice)
+        throw Error("Connect once to activate this receipt book");
+      event.p = { ...p, serial, automatic: true };
+      value.slipCounters = { ...value.slipCounters, [p.book]: serial };
+      issued = p.book + "-" + serial;
+    }
+    localCheck(value.data, value.queue, event);
+    if (
+      type === "submitDevice" &&
+      value.queue.some((x) => x.state === "rejected")
+    )
+      throw Error("Resolve rejected device entries before signing off");
+    if (!live) {
+      result = await post(memoryStore(value.data), event, a);
+      value.updated = Date.now();
+      await save(value);
+    } else {
+      value.queue.push(event);
+      await save(value);
+    }
+  });
+  if (live && !offline) {
+    await sync();
+    const after = await io(key(a));
+    const item = after.queue.find((x) => x.id === id);
+    if (item?.state === "rejected") throw Error(item.error);
+    result = after.data.events[id] || (!item ? { status: "posted" } : null);
+  }
+  return { ...(result || { status: "queued", id }), receiptNumber: issued };
+}
+export async function sync() {
+  if (!live || !session || !navigator.onLine) return;
+  const a = { ...session },
+    k = key(a);
+  await lock(k, async () => {
+    try {
+      const { call } = await firebaseClient();
+      let value = await io(k);
+      const getView = () =>
+        call("workspace", { shop: a.shop, device: a.device });
+      if (!value) {
+        const view = await getView();
+        value = { ...view, queue: [], updated: Date.now() };
+      }
+      for (const event of value.queue.slice()) {
+        if (event.state === "rejected") continue;
+        try {
+          const { state, error, ...clean } = event;
+          await call("submitEvent", {
+            shop: a.shop,
+            device: a.device,
+            event: clean,
+          });
+          value.queue = value.queue.filter((x) => x.id !== event.id);
+          await save(value);
+        } catch (e) {
+          if (
+            ![
+              "functions/failed-precondition",
+              "functions/invalid-argument",
+            ].includes(e.code)
+          )
+            throw e;
+          event.state = "rejected";
+          event.error = e.message;
+          await save(value);
+        }
+      }
+      const view = await getView();
+      if (session && key(session) === k) session = view.actor;
+      lastError = "";
+      await save({ ...value, ...view, updated: Date.now() });
+    } catch (e) {
+      lastError = e.message;
+      if (
+        e.code === "functions/permission-denied" &&
+        session &&
+        key(session) === k
+      ) {
+        cache = null;
+        session = { shop: a.shop, uid: a.uid, device: a.device };
+      }
+      listener();
+    }
+  });
+}
+export async function changeAccess(payload) {
+  const { call } = await firebaseClient();
+  await call("staffAccess", {
+    shop: session.shop,
+    device: session.device,
+    ...payload,
+  });
+  await sync();
+}
+export async function referEntry(id) {
+  const a = { ...session },
+    k = key(a);
+  await lock(k, async () => {
+    const value = await io(k),
+      event = value.queue.find((e) => e.id === id && e.state === "rejected");
+    if (!event) throw Error("Select a rejected entry");
+    const { call } = await firebaseClient();
+    await call("referRejected", { shop: a.shop, device: a.device, event });
+    value.queue = value.queue.filter((e) => e.id !== id);
+    await save(value);
+  });
+  await sync();
+}
+export async function exportQueue() {
+  return (await io(key(session)))?.queue || [];
+}
+window.addEventListener("online", () => void sync());

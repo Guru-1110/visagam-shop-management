@@ -1,0 +1,250 @@
+import React, { useState } from "react";
+import { ClipboardCheck, Download, FileUp } from "lucide-react";
+import { businessDay } from "../functions/ledger.js";
+import { Modal, rupees } from "./Entry.jsx";
+import { submit } from "./store.js";
+export function Reconcile({ data, actor, t, queue }) {
+  const day = data.settings.activeDay?.day || businessDay(),
+    d = data.days[day] || {},
+    counted = d.counted != null;
+  const entries = (t) => Object.values(data[t] || {}),
+    gap = entries("books").flatMap((b) =>
+      Array.from(
+        { length: Math.max(0, b.last - b.start + 1) },
+        (_, i) => b.start + i,
+      )
+        .filter((n) => !b.used[n])
+        .map((n) => b.id + "-" + n),
+    );
+  const devices = entries("devices").filter(
+      (v) => v.active && v.expected !== false && v.submitted !== day,
+    ),
+    digital = entries("receipts").filter((r) => !r.verified);
+  const expected =
+    d.status === "final" ? d.expected : data.funds.drawer?.balance;
+  return (
+    <section className="panel recon">
+      <div className="panel-heading">
+        <h2>{t("Closing worksheet", "நாள் முடிவு கணக்கு")}</h2>
+        <span>{day}</span>
+      </div>
+      <div className="recon-grid">
+        {[
+          [t("Physical count", "எண்ணிய பணம்"), counted ? rupees(d.counted) : "—"],
+          [
+            t("Expected drawer", "கல்லா இருப்பு"),
+            counted && expected != null ? rupees(expected) : "—",
+          ],
+          [
+            t("Difference", "வேறுபாடு"),
+            counted && expected != null ? rupees(d.counted - expected) : "—",
+          ],
+          [
+            t("Driver cash outstanding", "ஓட்டுநர் கையிருப்பு"),
+            rupees(
+              entries("funds")
+                .filter((x) => x.id !== "drawer")
+                .reduce((n, x) => n + x.balance, 0),
+            ),
+          ],
+        ].map(([k, v]) => (
+          <div key={k}>
+            <small>{k}</small>
+            <b>{v}</b>
+          </div>
+        ))}
+      </div>
+      <dl className="recon-list">
+        {[
+          [t("Missing slip numbers", "விடுபட்ட ரசீதுகள்"), gap.join(", ") || "—"],
+          [
+            t("Devices yet to finish", "முடிக்காத சாதனங்கள்"),
+            devices.map((v) => v.id).join(", ") || "—",
+          ],
+          [
+            t("Unverified bank receipts", "சரிபார்க்காத வங்கி வரவு"),
+            digital.length,
+          ],
+          [t("Unsynced on this device", "இந்த சாதன நிலுவை"), queue.length],
+        ].map(([k, v]) => (
+          <React.Fragment key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </section>
+  );
+}
+export function Statement({ row, table, data, t, onClose }) {
+  const customer = table === "customers" ? row.id : row.customer;
+  const receipt = table === "receipts";
+  const loads = Object.values(data.loads).filter(
+    (x) => x.customer === customer,
+  );
+  const payments = Object.values(data.receipts).filter(
+    (x) => x.customer === customer,
+  );
+  return (
+    <Modal
+      title={
+        receipt
+          ? t("Payment receipt", "பண ரசீது")
+          : t("Customer statement", "வாடிக்கையாளர் கணக்கு")
+      }
+      onClose={onClose}
+    >
+      <article className="print-bill">
+        <img
+          className="shop-logo"
+          src="/visagam-logo.png"
+          alt="Visagam Building Materials"
+        />
+        <h2>{data.customers[customer]?.name || customer}</h2>
+        {receipt ? (
+          <>
+            <p>
+              {row.book}-{row.serial} · {row.day} · {row.mode}
+            </p>
+            <div className="bill-total">
+              <span>{t("Received", "பெற்றது")}</span>
+              <b>{rupees(row.amount)}</b>
+            </div>
+            <p>
+              {t("Collector", "வசூலித்தவர்")} · {row.collector}
+            </p>
+            {Object.entries(row.allocations).map(([id, amt]) => (
+              <div className="print-line" key={id}>
+                {id}
+                <b>{rupees(amt)}</b>
+              </div>
+            ))}
+            <p>
+              {row.verified
+                ? t("Verified", "உறுதி செய்யப்பட்டது")
+                : t("Awaiting bank verification", "வங்கி சரிபார்ப்பு நிலுவை")}
+            </p>
+          </>
+        ) : (
+          <>
+            {loads.map((l) => (
+              <div className="print-line" key={l.id}>
+                <span>
+                  {l.bill} · {l.material}
+                  <br />
+                  {l.site} · {t("Due by", "கெடு")} {l.dueDate}
+                </span>
+                <span>
+                  {rupees(l.total)}
+                  <br />
+                  {t("Due", "நிலுவை")} {rupees(l.due)}
+                </span>
+              </div>
+            ))}
+            {payments.map((p) => (
+              <div className="print-line" key={p.id}>
+                <span>
+                  {p.day} · {p.book}-{p.serial}
+                </span>
+                <b>{rupees(p.amount)}</b>
+              </div>
+            ))}
+            <div className="bill-total">
+              {t("Balance due", "மொத்த நிலுவை")}
+              <b>{rupees(loads.reduce((n, l) => n + l.due, 0))}</b>
+            </div>
+          </>
+        )}
+      </article>
+      <div className="modal-foot">
+        <button className="button primary" onClick={() => window.print()}>
+          {t("Print / Save PDF", "அச்சிடு / PDF சேமி")}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+export function OpeningImport({ t, onClose }) {
+  const [rows, R] = useState([]),
+    [result, U] = useState(""),
+    [busy, B] = useState(false);
+  async function read(file) {
+    try {
+      if (!file || file.size > 1000000)
+        throw Error("Select a JSON file up to 1 MB");
+      const json = JSON.parse(await file.text());
+      if (!Array.isArray(json) || !json.length || json.length > 500)
+        throw Error("Use 1–500 opening rows");
+      const refs = new Set();
+      for (const row of json) {
+        if (!row.ref || refs.has(row.ref) || !row.ownerSign || !row.accountant)
+          throw Error("Each row needs a unique reference and both sign-offs");
+        refs.add(row.ref);
+      }
+      R(json);
+      U("");
+    } catch (e) {
+      R([]);
+      U(e.message);
+    }
+  }
+  async function run() {
+    B(true);
+    let done = 0;
+    try {
+      for (const row of rows) {
+        const p = { ...row };
+        if (p.amount != null) p.amount = Math.round(Number(p.amount) * 100);
+        if (p.quantity != null)
+          p.quantity = Math.round(Number(p.quantity) * 1000);
+        const result = await submit("opening", p);
+        if (result.status !== "posted")
+          throw Error(result.reason || "Row needs review");
+        done++;
+      }
+      U(done + " opening rows reconciled");
+      R([]);
+    } catch (e) {
+      U(done + " rows completed. " + e.message);
+    } finally {
+      B(false);
+    }
+  }
+  return (
+    <Modal
+      title={t("Import signed openings", "தொடக்க இருப்பு இறக்குமதி")}
+      onClose={onClose}
+    >
+      <div className="form-body">
+        <p>
+          {t(
+            "Use the signed schedule. Amounts in the file are rupees, stock quantities are in the material’s registered unit.",
+            "ஒப்புதல் பெற்ற விவரங்களை பயன்படுத்தவும். பணம் ரூபாயில், சரக்கு அதன் பதிவு செய்த அலகில் இருக்க வேண்டும்.",
+          )}
+        </p>
+        <a className="text-btn" href="/opening-example.json" download>
+          <Download size={15} />
+          {t("Download example", "மாதிரி பதிவிறக்கு")}
+        </a>
+        <input
+          type="file"
+          accept="application/json,.json"
+          onChange={(e) => read(e.target.files[0])}
+        />
+        <p role="status">
+          {result || rows.length + " " + t("rows selected", "வரிகள்")}
+        </p>
+      </div>
+      <div className="modal-foot">
+        <button
+          disabled={!rows.length || busy}
+          className="button primary"
+          onClick={run}
+        >
+          <FileUp size={15} />
+          {t("Import openings", "இறக்குமதி")}
+        </button>
+      </div>
+    </Modal>
+  );
+}

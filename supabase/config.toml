@@ -1,0 +1,5 @@
+project_id = "visagam"
+
+[functions.shop]
+# The function validates the bearer token against this project's Auth API.
+verify_jwt = false

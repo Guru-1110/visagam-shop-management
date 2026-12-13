@@ -1,0 +1,452 @@
+// Labels are shared by the forms, tables and receipt print view.
+export const labels = {
+  displayName: ["Customer name", "வாடிக்கையாளர் பெயர்"],
+  replacement: ["Replacement entry ID", "மாற்றுப் பதிவு எண்"],
+  stage: ["Enabled release", "செயலில் உள்ள பதிப்பு"],
+  customer: ["Customer", "வாடிக்கையாளர்"],
+  site: ["Delivery site", "கட்டுமான இடம்"],
+  material: ["Material", "பொருள்"],
+  quantity: ["Quantity", "அளவு"],
+  rate: ["Rate (₹)", "விலை (₹)"],
+  unit: ["Unit", "அலகு"],
+  bill: ["Bill-book number", "பில் எண்"],
+  load: ["Load reference", "லோடு எண்"],
+  delivery: ["Delivery charge (₹)", "போக்குவரத்து கட்டணம் (₹)"],
+  tax: ["Tax amount (₹)", "வரி (₹)"],
+  paid: ["Cash received now (₹)", "இப்போது பெற்ற பணம் (₹)"],
+  dueDate: ["Due date", "கெடு தேதி"],
+  reserve: ["Reservation", "முன்பதிவு"],
+  invoiceDoc: ["Invoice document reference", "விலைப்பட்டியல் ஆவண எண்"],
+  book: ["Slip book", "ரசீது புத்தகம்"],
+  serial: ["Slip number", "ரசீது எண்"],
+  amount: ["Amount (₹)", "தொகை (₹)"],
+  mode: ["Payment method", "பணம் செலுத்தும் முறை"],
+  target: ["Apply to load", "லோடுக்கு வரவு"],
+  bankRef: ["Bank reference", "வங்கி பரிவர்த்தனை எண்"],
+  from: ["Cash held by", "பணம் வைத்திருப்பவர்"],
+  ref: ["Reference", "குறிப்பு எண்"],
+  kind: ["Category", "வகை"],
+  subject: ["Payee or account", "பெறுநர் அல்லது கணக்கு"],
+  note: ["Note", "குறிப்பு"],
+  reason: ["Reason", "காரணம்"],
+  date: ["Promised date", "வாக்குறுதி தேதி"],
+  limit: ["Credit limit (₹)", "கடன் வரம்பு (₹)"],
+  phone: ["Verified phone", "சரிபார்த்த எண்"],
+  sms: ["Send SMS receipts", "SMS ரசீது அனுப்பு"],
+  start: ["Start", "தொடக்கம்"],
+  end: ["End", "முடிவு"],
+  collector: ["Collector", "வசூலிப்பவர்"],
+  forDevice: ["Designated device", "சாதனம்"],
+  vehicle: ["Vehicle", "வாகனம்"],
+  driver: ["Driver", "ஓட்டுநர்"],
+  route: ["Route", "வழி"],
+  supplier: ["Supplier", "வழங்குநர்"],
+  cost: ["Purchase cost (₹)", "கொள்முதல் செலவு (₹)"],
+  freight: ["Supplier freight (₹)", "சரக்குக் கட்டணம் (₹)"],
+  transportDoc: ["Transport document reference", "போக்குவரத்து ஆவண எண்"],
+  evidence: ["Receiver or returned slip", "பெறுநர் அல்லது சீட்டு"],
+  worker: ["Worker", "பணியாளர்"],
+  basis: ["Wage basis", "கூலி முறை"],
+  standby: ["Idle-day agreement (₹)", "வேலை இல்லாத நாள் கூலி (₹)"],
+  minutes: ["Minutes on site", "இடத்தில் நிமிடங்கள்"],
+  breaks: ["Break minutes", "இடைவேளை நிமிடங்கள்"],
+  travelMinutes: ["Travel minutes", "பயண நிமிடங்கள்"],
+  distance: ["Distance (km)", "தூரம் (கி.மீ.)"],
+  method: ["Travel pricing", "பயணக் கட்டண முறை"],
+  travelRate: ["Travel rate (₹)", "பயண விலை (₹)"],
+  ownership: ["Ownership", "உரிமை"],
+  status: ["Booking status", "பதிவு நிலை"],
+  followUp: ["Follow-up date", "தொடர்பு தேதி"],
+  ownerSign: ["Owner sign-off reference", "உரிமையாளர் ஒப்புதல்"],
+  accountant: ["Accountant verification reference", "கணக்காளர் ஒப்புதல்"],
+  scope: ["Reporting scope", "அறிக்கை வரம்பு"],
+  requireInvoice: [
+    "Require invoice registration reference",
+    "விலைப்பட்டியல் பதிவு அவசியம்",
+  ],
+  requireTransport: ["Require transport document", "போக்குவரத்து ஆவணம் அவசியம்"],
+  alreadyCounted: [
+    "Already in the signed drawer count",
+    "ஏற்கெனவே பண எண்ணிக்கையில் உள்ளது",
+  ],
+  costType: ["Vehicle expense type", "வாகன செலவு வகை"],
+};
+const f = (key, kind = "text", source, optional = false, show) => ({
+  key,
+  kind,
+  source,
+  optional,
+  show,
+});
+const n = (k) => f(k, "number"),
+  cash = (k, optional = false, show) => f(k, "money", null, optional, show),
+  q = (optional = false, show) =>
+    f("quantity", "quantity", null, optional, show),
+  s = (k, source, optional = false, show) =>
+    f(k, "select", source, optional, show),
+  txt = (k, optional = false, show) => f(k, "text", null, optional, show),
+  dt = (k, optional = false) => f(k, "date", null, optional),
+  ck = (k) => f(k, "check"),
+  custom = (k) =>
+    f(
+      k,
+      "combo",
+      k === "unit"
+        ? ["unit", "cu ft", "bag", "piece", "hour", "trip"]
+        : "customers",
+    );
+const cc = s("customer", "customers"),
+  mat = s("material", "stock"),
+  v = s("vehicle", "vehicles"),
+  w = s("worker", "workers"),
+  reason = txt("reason"),
+  device = s("forDevice", "devices"),
+  bk = s("book", "myBooks"),
+  receiptFields = [bk, n("serial")];
+const routeIn = (p) => p.route !== "Godown → customer",
+  routeOut = (p) => p.route !== "Quarry → godown";
+export const forms = {
+  renameCustomer: [
+    ["Edit customer name", "வாடிக்கையாளர் பெயரை மாற்று"],
+    [txt("displayName")],
+  ],
+  assignCollector: [
+    ["Assign collection", "வசூல் ஒதுக்கீடு"],
+    [cc, s("collector", "members")],
+  ],
+  sale: [
+    ["New bill", "புதிய பில்"],
+    [
+      custom("customer"),
+      txt("site"),
+      mat,
+      custom("unit"),
+      q(),
+      cash("rate"),
+      txt("bill"),
+      txt("load"),
+      dt("dueDate"),
+      cash("delivery", true),
+      cash("tax", true),
+      cash("paid", true),
+      s("book", "myBooks", false, (p) => Number(p.paid) > 0),
+      f("serial", "number", null, false, (p) => Number(p.paid) > 0),
+      s("reserve", "myCredit", true),
+      txt("invoiceDoc", true),
+    ],
+  ],
+  receipt: [
+    ["Record payment", "பணம் பதிவு"],
+    [
+      cc,
+      cash("amount"),
+      s("mode", ["Cash", "UPI", "Bank"]),
+      ...receiptFields,
+      s("target", "loads", true),
+      txt("bankRef", false, (p) => p.mode !== "Cash"),
+    ],
+  ],
+  customer: [
+    ["Customer account", "வாடிக்கையாளர் கணக்கு"],
+    [custom("customer"), cash("limit"), txt("phone", true), ck("sms")],
+  ],
+  verify: [
+    ["Verify bank payment", "வங்கி வரவு சரிபார்"],
+    [s("ref", "unverified"), txt("bankRef")],
+  ],
+  handover: [
+    ["Confirm handover", "பணம் ஒப்படைப்பு"],
+    [s("from", "custody"), cash("amount")],
+  ],
+  payout: [
+    ["Record payout", "செலவு பதிவு"],
+    [
+      s("kind", ["Wages", "Supplier", "Fuel", "Expense"]),
+      txt("subject"),
+      cash("amount"),
+      txt("note", true),
+    ],
+  ],
+  promise: [
+    ["Payment promise", "பணம் தரும் தேதி"],
+    [cc, dt("date"), txt("note", true)],
+  ],
+  book: [
+    ["Assign slip book", "ரசீது புத்தகம் ஒப்படை"],
+    [
+      txt("book"),
+      s("collector", "members"),
+      s("forDevice", "devices", true),
+      n("start"),
+      n("end"),
+    ],
+  ],
+  markBook: [
+    ["Confirm last used slip", "கடைசி ரசீதை உறுதிசெய்"],
+    [bk, n("serial")],
+  ],
+  voidSlip: [
+    ["Void unused slip", "சீட்டை ரத்து செய்"],
+    [s("book", "books"), n("serial"), reason],
+  ],
+  reserveCredit: [
+    ["Reserve offline credit", "இணையமில்லா கடன் ஒதுக்கு"],
+    [cc, device, cash("amount"), txt("reason", true)],
+  ],
+  releaseCredit: [
+    ["Release credit reservation", "கடன் ஒதுக்கீடு விடுவி"],
+    [s("ref", "reservations"), txt("reason", true)],
+  ],
+  refund: [
+    ["Refund customer advance", "முன்பணம் திருப்பி கொடு"],
+    [s("ref", "advances"), cash("amount"), reason],
+  ],
+  writeoff: [
+    ["Write off balance", "நிலுவை தள்ளுபடி"],
+    [s("ref", "openLoads"), cash("amount"), reason],
+  ],
+  count: [["Count drawer", "கல்லா பணம் எண்ணு"], [cash("amount")]],
+  submitDevice: [["Finish device day", "சாதன நாள் முடிவு"], []],
+  close: [["Finalise day", "நாளை முடி"], [txt("reason", true)]],
+  correct: [
+    ["Resolve review", "ஆய்வை முடி"],
+    [
+      s("ref", "openReviews"),
+      txt("replacement", true),
+      reason,
+      ck("alreadyCounted"),
+    ],
+  ],
+  messageRetry: [
+    ["Retry failed SMS", "SMS மீண்டும் அனுப்பு"],
+    [s("ref", "failedMessages")],
+  ],
+  material: [
+    ["Material setup", "பொருள் பதிவு"],
+    [txt("material"), custom("unit"), cash("rate")],
+  ],
+  adjust: [
+    ["Record stock count", "இருப்பு எண்ணிக்கை"],
+    [mat, q(), reason],
+  ],
+  returnStock: [
+    ["Receive returned stock", "திரும்பிய சரக்கு"],
+    [mat, q(), reason],
+  ],
+  reserveStock: [
+    ["Reserve stock", "இருப்பு ஒதுக்கு"],
+    [mat, q(), device],
+  ],
+  releaseStock: [
+    ["Release stock reservation", "இருப்பு ஒதுக்கீடு விடுவி"],
+    [s("ref", "stockHolds"), txt("reason", true)],
+  ],
+  discrepancy: [
+    ["Report stock difference", "இருப்பு வேறுபாடு"],
+    [mat, q(), reason],
+  ],
+  trip: [
+    ["Dispatch load", "லோடு அனுப்பு"],
+    [
+      txt("ref"),
+      s("route", ["Godown → customer", "Quarry → godown", "Quarry → customer"]),
+      v,
+      txt("driver"),
+      mat,
+      q(),
+      s("load", "loads", false, routeOut),
+      txt("supplier", false, routeIn),
+      cash("cost", true, routeIn),
+      cash("freight", true, routeIn),
+      s("reserve", "myStock", true),
+      txt("transportDoc", true),
+    ],
+  ],
+  deliver: [
+    ["Confirm delivery", "விநியோகம் உறுதிசெய்"],
+    [s("ref", "outTrips"), txt("evidence")],
+  ],
+  worker: [
+    ["Worker agreement", "பணியாளர் கூலி ஒப்பந்தம்"],
+    [
+      txt("worker"),
+      s("basis", ["Day", "Load", "Trip", "Hour"]),
+      cash("rate"),
+      cash("standby", true),
+    ],
+  ],
+  wage: [
+    ["Record work earned", "ஈட்டிய கூலி பதிவு"],
+    [
+      w,
+      s("kind", ["Full", "Half", "Idle", "Measured"]),
+      txt("ref"),
+      q(false, (p) => p.kind === "Measured"),
+    ],
+  ],
+  jcb: [
+    ["JCB timesheet", "JCB வேலை நேரம்"],
+    [
+      cc,
+      txt("site"),
+      s("vehicle", "jcbs"),
+      txt("driver"),
+      n("minutes"),
+      n("breaks"),
+      cash("rate"),
+      n("travelMinutes"),
+      n("distance"),
+      s("method", ["Free", "Flat", "Per km", "Per hour"]),
+      cash("travelRate", true, (p) => p.method !== "Free"),
+      txt("bill"),
+      dt("dueDate"),
+      txt("invoiceDoc", true),
+    ],
+  ],
+  vehicle: [
+    ["Register vehicle", "வாகனம் பதிவு"],
+    [
+      txt("vehicle"),
+      s("kind", ["Tractor", "Lorry", "JCB"]),
+      s("ownership", ["Owned", "Hired"]),
+    ],
+  ],
+  hire: [
+    ["Hire booking", "வாடகை முன்பதிவு"],
+    [
+      txt("ref"),
+      v,
+      txt("customer"),
+      dt("start"),
+      dt("end"),
+      s("status", ["Enquiry", "Booked", "Completed", "Cancelled"]),
+      dt("followUp", true),
+      cash("amount", true),
+    ],
+  ],
+  vehicleCost: [
+    ["Vehicle expense", "வாகன செலவு"],
+    [
+      s("subject", "vehicles"),
+      s("costType", ["Fuel", "Maintenance", "Outside transport"]),
+      cash("amount"),
+      txt("note", true),
+    ],
+  ],
+  opening: [
+    ["Opening balance", "தொடக்க இருப்பு"],
+    [
+      s("kind", [
+        "Drawer",
+        "Driver cash",
+        "Customer due",
+        "Supplier due",
+        "Unpaid wage",
+        "Godown stock",
+      ]),
+      txt("ref"),
+      txt("subject", false, (p) => p.kind !== "Drawer"),
+      cash("amount", false, (p) => p.kind !== "Godown stock"),
+      q(false, (p) => p.kind === "Godown stock"),
+      f("dueDate", "date", null, false, (p) => p.kind === "Customer due"),
+      txt("ownerSign"),
+      txt("accountant"),
+    ],
+  ],
+  policy: [
+    ["Shop settings", "கடை அமைப்புகள்"],
+    [
+      s("scope", ["Pilot", "Whole shop"]),
+      s("stage", ["1a", "1b", "1c", "2"]),
+      ck("requireInvoice"),
+      ck("requireTransport"),
+    ],
+  ],
+};
+export const optionsTa = {
+  Cash: "ரொக்கம்",
+  UPI: "யூபிஐ",
+  Bank: "வங்கி",
+  Pilot: "சோதனை",
+  "Whole shop": "முழுக் கடை",
+  Day: "நாள்",
+  Load: "லோடு",
+  Trip: "பயணம்",
+  Hour: "மணி",
+  Wages: "கூலி",
+  Supplier: "வழங்குநர்",
+  Fuel: "எரிபொருள்",
+  Expense: "செலவு",
+  "Godown → customer": "கிடங்கு → வாடிக்கையாளர்",
+  "Quarry → godown": "குவாரி → கிடங்கு",
+  "Quarry → customer": "குவாரி → வாடிக்கையாளர்",
+  Full: "முழு நாள்",
+  Half: "அரை நாள்",
+  Idle: "வேலை இல்லாத நாள்",
+  Measured: "அளவீடு",
+  Free: "இலவசம்",
+  Flat: "நிலையான கட்டணம்",
+  "Per km": "கி.மீ. கட்டணம்",
+  "Per hour": "மணிக் கட்டணம்",
+  Tractor: "டிராக்டர்",
+  Lorry: "லாரி",
+  Owned: "சொந்தம்",
+  Hired: "வாடகை",
+  Enquiry: "விசாரணை",
+  Booked: "முன்பதிவு",
+  Completed: "முடிந்தது",
+  Cancelled: "ரத்து",
+  Drawer: "கல்லா",
+  "Driver cash": "ஓட்டுநரிடம் பணம்",
+  "Customer due": "வாடிக்கையாளர் நிலுவை",
+  "Supplier due": "வழங்குநர் நிலுவை",
+  "Unpaid wage": "கூலி நிலுவை",
+  "Godown stock": "கிடங்கு இருப்பு",
+  unit: "யூனிட்",
+  "cu ft": "கன அடி",
+  bag: "மூட்டை",
+  piece: "எண்ணிக்கை",
+  Maintenance: "பராமரிப்பு",
+  "Outside transport": "வெளி வாகனம்",
+};
+export function choices(source, data, a, p = {}) {
+  if (Array.isArray(source)) return source.map((v) => [v, v]);
+  const vals = (t) => Object.values(data[t] || {});
+  const map = {
+    myBooks: () =>
+      vals("books").filter(
+        (x) =>
+          x.collector === a.uid &&
+          (!x.issuingDevice || x.issuingDevice === a.device) &&
+          x.last < x.end,
+      ),
+    custody: () =>
+      vals("funds").filter((x) => x.id !== "drawer" && x.balance > 0),
+    myCredit: () =>
+      vals("reservations").filter(
+        (x) =>
+          x.remaining > 0 &&
+          x.device === a.device &&
+          (!p.customer || x.customer === p.customer),
+      ),
+    myStock: () =>
+      vals("stockHolds").filter(
+        (x) =>
+          x.remaining > 0 &&
+          x.device === a.device &&
+          (!p.material || x.material === p.material),
+      ),
+    unverified: () => vals("receipts").filter((x) => !x.verified),
+    advances: () =>
+      vals("receipts").filter((x) => x.verified && x.available > 0),
+    openLoads: () => vals("loads").filter((x) => x.due > 0),
+    outTrips: () => vals("trips").filter((x) => x.status === "Dispatched"),
+    openReviews: () => vals("reviews").filter((x) => x.status === "open"),
+    failedMessages: () => vals("messages").filter((x) => x.status === "failed"),
+    jcbs: () => vals("vehicles").filter((x) => x.kind === "JCB"),
+  };
+  return (map[source] ? map[source]() : vals(source)).map((x) => [
+    x.id,
+    x.ref || x.name || (x.book ? x.book + "-" + x.serial : x.id),
+  ]);
+}

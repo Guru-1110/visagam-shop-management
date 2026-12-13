@@ -1,0 +1,1380 @@
+import React, { useEffect, useState } from "react";
+import {
+  Activity,
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  BarChart3,
+  BookOpen,
+  Boxes,
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleDollarSign,
+  ClipboardCheck,
+  ClipboardList,
+  Coins,
+  Download,
+  FileText,
+  HandCoins,
+  HardHat,
+  House,
+  IndianRupee,
+  Layers3,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Package,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  SlidersHorizontal,
+  Truck,
+  Users,
+  Wallet,
+  Wifi,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { businessDay, roles } from "../functions/ledger.js";
+import {
+  snapshot,
+  subscribe,
+  init,
+  live,
+  login,
+  logout,
+  sync,
+  changeAccess,
+  exportQueue,
+  referEntry,
+  firebaseClient,
+  freeShared,
+} from "./store.js";
+import { forms, optionsTa } from "./forms.js";
+import { Entry, Modal, PrintBill, rupees } from "./Entry.jsx";
+import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
+import "./style.css";
+const pages = [
+  ["overview", "Overview", "மேலோட்டம்", LayoutDashboard],
+  ["sales", "Sales & bills", "விற்பனை", FileText],
+  ["collections", "Collections", "வசூல்", HandCoins],
+  ["close", "Daily close", "நாள் முடிவு", ClipboardCheck],
+  ["dispatch", "Dispatch & stock", "சரக்கு மற்றும் இருப்பு", Truck],
+  ["wages", "Work & wages", "வேலை மற்றும் கூலி", HardHat],
+  ["vehicles", "Vehicles & hire", "வாகனம் மற்றும் வாடகை", CalendarDays],
+  ["setup", "Shop settings", "கடை அமைப்புகள்", Settings2],
+];
+const menus = {
+  sales: [
+    "sale",
+    "customer",
+    "promise",
+    "reserveCredit",
+    "releaseCredit",
+    "writeoff",
+  ],
+  collections: [
+    "receipt",
+    "assignCollector",
+    "handover",
+    "verify",
+    "payout",
+    "refund",
+    "book",
+    "markBook",
+    "voidSlip",
+    "messageRetry",
+  ],
+  close: ["count", "submitDevice", "close", "correct"],
+  dispatch: [
+    "trip",
+    "deliver",
+    "material",
+    "reserveStock",
+    "releaseStock",
+    "adjust",
+    "returnStock",
+    "discrepancy",
+  ],
+  wages: ["wage", "payout", "worker", "jcb"],
+  vehicles: ["hire", "vehicle", "vehicleCost", "jcb"],
+  setup: [
+    "opening",
+    "policy",
+    "customer",
+    "worker",
+    "material",
+    "vehicle",
+    "book",
+  ],
+};
+const groupTables = {
+  sales: ["loads", "customers", "reservations"],
+  collections: ["receipts", "funds", "payouts", "books", "messages"],
+  close: ["days", "reviews", "devices"],
+  dispatch: ["trips", "stock", "suppliers", "stockHolds"],
+  wages: ["workers", "wages", "payouts", "jobs"],
+  vehicles: ["vehicles", "hires", "jobs", "costs"],
+  setup: ["events", "members", "devices", "queue"],
+};
+const tableNames = {
+  loads: ["Bills", "பில்கள்"],
+  customers: ["Customers", "வாடிக்கையாளர்கள்"],
+  reservations: ["Credit reservations", "கடன் ஒதுக்கீடு"],
+  receipts: ["Receipts", "ரசீதுகள்"],
+  funds: ["Cash custody", "கையிருப்புப் பணம்"],
+  payouts: ["Payouts", "செலவுகள்"],
+  books: ["Slip books", "ரசீது புத்தகங்கள்"],
+  messages: ["SMS receipts", "SMS ரசீதுகள்"],
+  days: ["Day closes", "நாள் முடிவுகள்"],
+  reviews: ["Review list", "ஆய்வுப் பட்டியல்"],
+  devices: ["Devices", "சாதனங்கள்"],
+  trips: ["Trips", "பயணங்கள்"],
+  stock: ["Godown stock", "கிடங்கு இருப்பு"],
+  suppliers: ["Supplier dues", "வழங்குநர் நிலுவை"],
+  stockHolds: ["Stock reservations", "சரக்கு ஒதுக்கீடு"],
+  workers: ["Workers", "பணியாளர்கள்"],
+  wages: ["Earnings", "கூலி"],
+  jobs: ["JCB work", "JCB வேலை"],
+  vehicles: ["Fleet", "வாகனங்கள்"],
+  hires: ["Hire bookings", "வாடகை பதிவுகள்"],
+  costs: ["Vehicle costs", "வாகன செலவுகள்"],
+  events: ["Audit log", "செயல் பதிவு"],
+  members: ["Staff", "ஊழியர்கள்"],
+  queue: ["Device queue", "சாதன பதிவுகள்"],
+};
+function Brand() {
+  return (
+    <img
+      className="shop-logo"
+      src="/visagam-logo.png"
+      alt="Visagam Building Materials"
+    />
+  );
+}
+function Login({ s }) {
+  const [email, E] = useState(""),
+    [pass, P] = useState(""),
+    [err, F] = useState("");
+  return (
+    <main className="login">
+      <Brand />
+      <h1>Shop sign in</h1>
+      {s.session ? (
+        <>
+          <p>Device approval required</p>
+          <code>
+            {s.session.uid}
+            <br />
+            {s.session.device}
+          </code>
+          <p>{s.lastError}</p>
+          <button className="button primary" onClick={sync}>
+            Check access
+          </button>{" "}
+          <button className="button secondary" onClick={logout}>
+            Sign out
+          </button>
+        </>
+      ) : (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await login(email, pass);
+            } catch (e) {
+              F(e.message);
+            }
+          }}
+        >
+          <label>
+            Email
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => E(e.target.value)}
+            />
+          </label>
+          <label>
+            Password
+            <input
+              type="password"
+              required
+              value={pass}
+              onChange={(e) => P(e.target.value)}
+            />
+          </label>
+          <button className="button primary">Sign in</button>
+          {err && <p>{err}</p>}
+        </form>
+      )}
+    </main>
+  );
+}
+const sum = (rows, field) => rows.reduce((a, x) => a + (x[field] || 0), 0);
+const dateLabel = (day, ta, options = { day: "numeric", month: "short" }) =>
+  day
+    ? new Intl.DateTimeFormat(ta ? "ta-IN" : "en-IN", {
+        ...options,
+        timeZone: "Asia/Kolkata",
+      }).format(new Date(day + "T12:00:00+05:30"))
+    : "—";
+function Badge({ value, ta }) {
+  const map = {
+    Paid: "செலுத்தப்பட்டது",
+    Partial: "பகுதி வரவு",
+    Due: "நிலுவை",
+    Delivered: "விநியோகம்",
+    Dispatched: "வழியில்",
+    Verified: "சரிபார்த்தது",
+    Pending: "காத்திருப்பு",
+    Open: "திறந்துள்ளது",
+    Final: "முடிந்தது",
+    Provisional: "தற்காலிகம்",
+  };
+  return (
+    <span className={"badge b-" + String(value).toLowerCase()}>
+      <i />
+      {ta ? map[value] || optionsTa[value] || value : value}
+    </span>
+  );
+}
+function Card({ label, value, detail, icon: Icon, tint }) {
+  return (
+    <div className="metric">
+      <div className="metric-head">
+        <span>{label}</span>
+        <i className={"metric-icon " + tint}>
+          <Icon size={18} />
+        </i>
+      </div>
+      <strong>{value}</strong>
+      <small>{detail}</small>
+    </div>
+  );
+}
+function Dashboard({ data, ta, t, go, act, actor }) {
+  const today = businessDay(),
+    loads = Object.values(data.loads),
+    receipts = Object.values(data.receipts).filter((x) => x.verified),
+    trips = Object.values(data.trips);
+  const [period, setPeriod] = useState(7);
+  const days = Array.from({ length: period }, (_, i) =>
+    businessDay(new Date(Date.now() - (period - 1 - i) * 86400000)),
+  );
+  const trend = days.map((day) => ({
+    day,
+    sale: sum(
+      loads.filter((x) => x.day === day),
+      "total",
+    ),
+    paid: sum(
+      receipts.filter((x) => x.day === day),
+      "amount",
+    ),
+  }));
+  const max = Math.max(100, ...trend.flatMap((x) => [x.sale, x.paid]));
+  const todays = loads.filter((x) => x.day === today),
+    col = receipts.filter((x) => x.day === today),
+    dispatch = trips.filter((x) => x.day === today);
+  return (
+    <>
+      <section className="metrics">
+        <Card
+          label={t("Sales today", "இன்றைய விற்பனை")}
+          value={rupees(sum(todays, "total"))}
+          detail={todays.length + " " + t("billed loads", "பில் செய்த லோடுகள்")}
+          icon={FileText}
+          tint="peach"
+        />
+        <Card
+          label={t("Collected today", "இன்றைய வசூல்")}
+          value={rupees(sum(col, "amount"))}
+          detail={
+            col.length + " " + t("verified receipts", "உறுதி செய்த ரசீதுகள்")
+          }
+          icon={Wallet}
+          tint="sage"
+        />
+        <Card
+          label={t("Customer dues", "வாடிக்கையாளர் நிலுவை")}
+          value={rupees(sum(loads, "due"))}
+          detail={
+            new Set(loads.filter((x) => x.due > 0).map((x) => x.customer))
+              .size +
+            " " +
+            t("accounts with dues", "நிலுவைக் கணக்குகள்")
+          }
+          icon={BookOpen}
+          tint="amber"
+        />
+        <Card
+          label={t("Loads today", "இன்றைய லோடுகள்")}
+          value={dispatch.length.toString().padStart(2, "0")}
+          detail={
+            dispatch.filter((x) => x.status === "Delivered").length +
+            " " +
+            t("delivered", "விநியோகிக்கப்பட்டது")
+          }
+          icon={Truck}
+          tint="blue"
+        />
+      </section>
+      <div className="dashboard-middle">
+        <section className="quick">
+          <div className="quick-head">
+            <h2>{t("Quick entries", "விரைவுப் பதிவு")}</h2>
+          </div>
+          {[
+            ["receipt", HandCoins, t("Record payment", "பணம் பதிவு")],
+            ["trip", Truck, t("Dispatch load", "லோடு அனுப்பு")],
+            ["payout", Wallet, t("Record payout", "செலவு பதிவு")],
+          ]
+            .filter(
+              ([a]) =>
+                roles[a].includes(actor.role) &&
+                (a !== "trip" ||
+                  !live ||
+                  (data.settings.shop?.stage &&
+                    data.settings.shop.stage !== "1a")),
+            )
+            .map(([id, Icon, label]) => (
+              <button key={id} onClick={() => act(id)}>
+                <span>
+                  <Icon size={18} />
+                  {label}
+                </span>
+                <ArrowUpRight size={16} />
+              </button>
+            ))}
+        </section>
+      </div>
+      <section className="panel table-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>{t("Recent bills", "சமீபத்திய பில்கள்")}</h2>
+          </div>
+          <button className="text-btn" onClick={() => go("sales")}>
+            {t("View all bills", "அனைத்து பில்கள்")} <ArrowRight size={15} />
+          </button>
+        </div>
+        <Register
+          table="loads"
+          rows={loads
+            .slice()
+            .reverse()
+            .sort((a, b) => b.day.localeCompare(a.day))
+            .slice(0, 5)}
+          data={data}
+          t={t}
+          ta={ta}
+          act={act}
+        />
+      </section>
+      <details className="chart-disclosure">
+        <summary>
+          {t("Sales & collections chart", "விற்பனை மற்றும் வசூல் வரைபடம்")}
+        </summary>{" "}
+        <section className="panel chart-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>{t("Sales & collections", "விற்பனை மற்றும் வசூல்")}</h2>
+            </div>
+            <select
+              aria-label="Chart period"
+              className="period"
+              value={period}
+              onChange={(e) => setPeriod(Number(e.target.value))}
+            >
+              <option value={7}>{t("Last 7 days", "கடந்த 7 நாட்கள்")}</option>
+              <option value={14}>{t("Last 14 days", "கடந்த 14 நாட்கள்")}</option>
+            </select>
+          </div>
+          <div className="legend">
+            <span>
+              <i className="orange-dot" />
+              {t("Sales", "விற்பனை")}
+            </span>
+            <span>
+              <i className="dark-dot" />
+              {t("Collections", "வசூல்")}
+            </span>
+          </div>
+          <div className="plot">
+            <div className="axis">
+              {[1, 0.5, 0].map((x) => (
+                <small key={x}>
+                  {rupees(Math.round((x * max) / 100) * 100)}
+                </small>
+              ))}
+            </div>
+            <div className="bar-area">
+              {trend.map((v, i) => (
+                <div
+                  className="bar-group"
+                  key={v.day}
+                  title={
+                    dateLabel(v.day, ta) +
+                    ": " +
+                    rupees(v.sale) +
+                    " / " +
+                    rupees(v.paid)
+                  }
+                >
+                  <div className="bars">
+                    <div style={{ height: (v.sale / max) * 100 + "%" }} />
+                    <div style={{ height: (v.paid / max) * 100 + "%" }} />
+                  </div>
+                  <small>
+                    {period === 7
+                      ? dateLabel(v.day, ta, { weekday: "short" })
+                      : i % 2 === 0
+                        ? dateLabel(v.day, ta, { day: "numeric" })
+                        : ""}
+                  </small>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </details>
+    </>
+  );
+}
+function columns(table, data, ta) {
+  const M = rupees,
+    Q = (x) => (x || 0) / 1000,
+    D = (x) => dateLabel(x, ta),
+    key = (r) => r.id;
+  const fields = {
+    loads: [
+      ["Bill / load", "பில் / லோடு", (r) => r.bill + " · " + r.id],
+      [
+        "Customer",
+        "வாடிக்கையாளர்",
+        (r) => data.customers[r.customer]?.name || r.customer,
+      ],
+      ["Material", "பொருள்", (r) => r.material],
+      ["Amount", "தொகை", (r) => M(r.total)],
+      ["Balance", "நிலுவை", (r) => M(r.due)],
+      [
+        "Status",
+        "நிலை",
+        (r) => (
+          <Badge
+            ta={ta}
+            value={r.due === 0 ? "Paid" : r.due < r.total ? "Partial" : "Due"}
+          />
+        ),
+      ],
+    ],
+    customers: [
+      ["Customer", "வாடிக்கையாளர்", (r) => r.name || r.id],
+      ["Limit", "கடன் வரம்பு", (r) => M(r.limit)],
+      [
+        "Outstanding",
+        "நிலுவை",
+        (r) =>
+          M(
+            sum(
+              Object.values(data.loads).filter((x) => x.customer === r.id),
+              "due",
+            ),
+          ),
+      ],
+      [
+        "Overdue",
+        "கெடு தாண்டியது",
+        (r) =>
+          M(
+            sum(
+              Object.values(data.loads).filter(
+                (x) => x.customer === r.id && x.dueDate < businessDay(),
+              ),
+              "due",
+            ),
+          ),
+      ],
+      ["Promised", "வாக்குறுதி", (r) => D(r.promise)],
+    ],
+    receipts: [
+      ["Receipt", "ரசீது", (r) => r.book + "-" + r.serial],
+      [
+        "Customer",
+        "வாடிக்கையாளர்",
+        (r) => data.customers[r.customer]?.name || r.customer,
+      ],
+      ["Received", "வரவு", (r) => M(r.amount)],
+      ["Unapplied", "ஒதுக்காத வரவு", (r) => M(r.available)],
+      ["Collector", "வசூலித்தவர்", (r) => r.collector],
+      ["Method", "முறை", (r) => r.mode],
+      [
+        "Status",
+        "நிலை",
+        (r) => <Badge value={r.verified ? "Verified" : "Pending"} ta={ta} />,
+      ],
+    ],
+    funds: [
+      ["Cash held by", "பணம் வைத்திருப்பவர்", key],
+      ["Balance", "இருப்பு", (r) => M(r.balance)],
+    ],
+    trips: [
+      ["Dispatch slip", "சீட்டு", (r) => r.ref],
+      [
+        "Vehicle / driver",
+        "வாகனம் / ஓட்டுநர்",
+        (r) => r.vehicle + " · " + r.driver,
+      ],
+      ["Route", "வழி", (r) => (ta ? optionsTa[r.route] : r.route)],
+      [
+        "Customer / site",
+        "வாடிக்கையாளர் / இடம்",
+        (r) =>
+          data.loads[r.load]
+            ? [
+                data.customers[data.loads[r.load].customer]?.name ||
+                  data.loads[r.load].customer,
+                data.loads[r.load].site,
+              ].join(" · ")
+            : r.supplier,
+      ],
+      [
+        "Material",
+        "பொருள்",
+        (r) =>
+          r.material +
+          " · " +
+          Q(r.quantity) +
+          " " +
+          (data.stock[r.material]?.unit || ""),
+      ],
+      [
+        "Load due",
+        "லோடு நிலுவை",
+        (r) => (r.load ? M(data.loads[r.load]?.due) : "—"),
+      ],
+      ["Status", "நிலை", (r) => <Badge value={r.status} ta={ta} />],
+    ],
+    stock: [
+      ["Material", "பொருள்", key],
+      ["On hand", "இருப்பு", (r) => Q(r.quantity) + " " + r.unit],
+      [
+        "Reserved",
+        "ஒதுக்கீடு",
+        (r) =>
+          Q(
+            sum(
+              Object.values(data.stockHolds).filter((x) => x.material === r.id),
+              "remaining",
+            ),
+          ),
+      ],
+      ["Status", "நிலை", (r) => (r.blocked ? "Review" : "Available")],
+    ],
+    vehicles: [
+      ["Vehicle", "வாகனம்", key],
+      ["Type", "வகை", (r) => r.kind],
+      ["Ownership", "உரிமை", (r) => r.ownership],
+      [
+        "Trips today",
+        "இன்றைய பயணம்",
+        (r) =>
+          Object.values(data.trips).filter(
+            (x) => x.vehicle === r.id && x.day === businessDay(),
+          ).length,
+      ],
+      ["Idle days (30d)", "வேலை இல்லா நாட்கள்", (r) => idleDays(data, r.id)],
+      [
+        "Net recorded hire / JCB",
+        "வாடகை / JCB நிகரம்",
+        (r) =>
+          M(
+            sum(
+              Object.values(data.hires).filter(
+                (x) => x.vehicle === r.id && x.status === "Completed",
+              ),
+              "amount",
+            ) +
+              sum(
+                Object.values(data.jobs).filter((x) => x.vehicle === r.id),
+                "amount",
+              ) -
+              sum(
+                Object.values(data.costs).filter((x) => x.vehicle === r.id),
+                "amount",
+              ),
+          ),
+      ],
+    ],
+    workers: [
+      ["Worker", "பணியாளர்", key],
+      ["Basis", "முறை", (r) => r.basis],
+      ["Rate", "கூலி", (r) => M(r.rate)],
+      ["Balance owed", "கூலி நிலுவை", (r) => M(r.due)],
+    ],
+    books: [
+      ["Book", "புத்தகம்", key],
+      ["Collector", "வசூலிப்பவர்", (r) => r.collector],
+      ["Range", "வரம்பு", (r) => r.start + "–" + r.end],
+      ["Last used", "கடைசி ரசீது", (r) => r.last],
+      [
+        "Missing",
+        "விடுபட்டது",
+        (r) =>
+          Array.from({ length: r.last - r.start + 1 }, (_, i) => r.start + i)
+            .filter((n) => !r.used[n])
+            .join(", ") || "—",
+      ],
+    ],
+    days: [
+      ["Business date", "தேதி", key],
+      ["Status", "நிலை", (r) => r.status],
+      ["Counted", "எண்ணிய பணம்", (r) => (r.counted == null ? "—" : M(r.counted))],
+      [
+        "Variance",
+        "வேறுபாடு",
+        (r) => (r.variance == null ? "—" : M(r.variance)),
+      ],
+      ["Exceptions", "விதிவிலக்குகள்", (r) => r.reason || "—"],
+    ],
+    events: [
+      ["Entry", "பதிவு", (r) => forms[r.type]?.[ta ? 1 : 0] || r.type],
+      ["Date", "தேதி", (r) => D(r.day)],
+      ["By", "பதிவாளர்", (r) => r.uid],
+      ["Status", "நிலை", (r) => r.status],
+    ],
+  };
+  const basic = {
+    wages: ["worker", "ref", "day", "amount"],
+    jobs: ["vehicle", "customer", "working", "travelFee", "amount"],
+    hires: [
+      "id",
+      "vehicle",
+      "customer",
+      "start",
+      "end",
+      "status",
+      "followUp",
+      "amount",
+    ],
+    costs: ["vehicle", "kind", "day", "amount"],
+    payouts: ["subject", "kind", "day", "amount"],
+    reservations: ["id", "customer", "device", "day", "remaining"],
+    stockHolds: ["id", "material", "device", "remaining"],
+    suppliers: ["id", "due"],
+    members: ["id", "role", "active"],
+    devices: ["id", "uid", "active", "submitted"],
+    reviews: ["type", "day", "reason", "status"],
+    messages: ["receipt", "amount", "status", "attempts"],
+    queue: ["type", "day", "state", "error"],
+  };
+  return (
+    fields[table] ||
+    (basic[table] || ["id"]).map((k) => [
+      k === "id" ? "Reference" : k.charAt(0).toUpperCase() + k.slice(1),
+      {
+        id: "குறிப்பு",
+        vehicle: "வாகனம்",
+        customer: "வாடிக்கையாளர்",
+        worker: "பணியாளர்",
+        amount: "தொகை",
+        status: "நிலை",
+        day: "தேதி",
+        due: "நிலுவை",
+        remaining: "மீதம்",
+        material: "பொருள்",
+        type: "வகை",
+        reason: "காரணம்",
+        subject: "பெறுநர்",
+      }[k] || k,
+      (r) =>
+        ["amount", "due", "travelFee"].includes(k) ||
+        (k === "remaining" && table === "reservations")
+          ? M(r[k])
+          : k === "remaining" && table === "stockHolds"
+            ? Q(r[k])
+            : k === "customer"
+              ? data.customers[r[k]]?.name || r[k]
+              : String(r[k] ?? "—"),
+    ])
+  );
+}
+function idleDays(data, vehicle) {
+  let idle = 0;
+  for (let n = 0; n < 30; n++) {
+    const day = businessDay(new Date(Date.now() - n * 86400000));
+    if (
+      !Object.values(data.trips).some(
+        (x) => x.vehicle === vehicle && x.day === day,
+      ) &&
+      !Object.values(data.jobs).some(
+        (x) => x.vehicle === vehicle && x.day === day,
+      ) &&
+      !Object.values(data.hires).some(
+        (x) =>
+          x.vehicle === vehicle &&
+          ["Booked", "Completed"].includes(x.status) &&
+          x.start <= day &&
+          x.end >= day,
+      )
+    )
+      idle++;
+  }
+  return idle;
+}
+function Register({ table, rows, data, t, ta, act, canRename }) {
+  const cols = columns(table, data, ta);
+  return (
+    <div className="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            {cols.map(([en, tm]) => (
+              <th key={en}>{ta ? tm : en}</th>
+            ))}
+            <th aria-label="Details" />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id}>
+              {cols.map(([en, , render], i) => (
+                <td key={en} className={i === 0 ? "row-key" : ""}>
+                  {render(r)}
+                </td>
+              ))}
+              <td>
+                {canRename && table === "customers" && (
+                  <button
+                    className="rename-button"
+                    onClick={() =>
+                      act("renameCustomer", {
+                        initial: {
+                          customer: r.id,
+                          displayName: r.name || r.id,
+                        },
+                      })
+                    }
+                  >
+                    {t("Edit name", "பெயரை மாற்று")}
+                  </button>
+                )}
+                <button
+                  className="row-detail"
+                  aria-label={t("View details", "விவரம்") + " " + r.id}
+                  onClick={() =>
+                    act(
+                      table === "loads"
+                        ? "print"
+                        : ["customers", "receipts"].includes(table)
+                          ? "statement"
+                          : "detail",
+                      { row: r, table },
+                    )
+                  }
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!rows.length && (
+        <div className="empty">
+          <ClipboardList size={23} />
+          {t("No matching records", "பதிவுகள் இல்லை")}
+        </div>
+      )}
+    </div>
+  );
+}
+function Access({ onClose, t }) {
+  const [error, E] = useState("");
+  return (
+    <Modal
+      title={t("Staff and device access", "ஊழியர் அனுமதி")}
+      onClose={onClose}
+    >
+      <form
+        className="access-form"
+        onSubmit={async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          try {
+            await changeAccess({
+              ...Object.fromEntries(fd),
+              active: fd.get("active") === "on",
+            });
+            onClose();
+          } catch (e) {
+            E(e.message);
+          }
+        }}
+      >
+        <label>
+          Access type
+          <select name="kind">
+            <option>member</option>
+            <option>device</option>
+          </select>
+        </label>
+        <label>
+          Member UID or device ID
+          <input name="id" required />
+        </label>
+        <label>
+          Device owner UID
+          <input name="uid" />
+        </label>
+        <label>
+          Staff role
+          <select name="role">
+            <option>cashier</option>
+            <option>driver</option>
+            <option>deputy</option>
+          </select>
+        </label>
+        <label>
+          <input name="active" type="checkbox" defaultChecked /> Active
+        </label>
+        <button className="button primary">Save access</button>
+        <p>{error}</p>
+      </form>
+    </Modal>
+  );
+}
+async function getAttachment(row, data, actor) {
+  const file = live
+    ? await (
+        await firebaseClient()
+      ).call("readEvidence", {
+        shop: actor.shop,
+        device: actor.device,
+        ref: row.id,
+      })
+    : data.evidence[row.id];
+  const bin = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bin], { type: file.mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = file.filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function download(file, value) {
+  const u = URL.createObjectURL(
+    new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
+  );
+  const a = document.createElement("a");
+  a.href = u;
+  a.download = file;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+}
+export default function App() {
+  const [state, setState] = useState(snapshot),
+    [page, P] = useState("overview"),
+    [tab, T] = useState(""),
+    [modal, A] = useState(null),
+    [q, Q] = useState(""),
+    [online, O] = useState(navigator.onLine),
+    [mobile, N] = useState(false),
+    [toast, S] = useState(""),
+    [ta, L] = useState(localStorage.getItem("visagam-lang") === "ta");
+  const t = (en, tm) => (ta ? tm : en);
+  useEffect(() => {
+    const unsub = subscribe(() => setState({ ...snapshot() }));
+    init()
+      .then(() => setState({ ...snapshot() }))
+      .catch((e) => S(e.message));
+    const change = () => O(navigator.onLine);
+    window.addEventListener("online", change);
+    window.addEventListener("offline", change);
+    const timer = setInterval(sync, 60000);
+    return () => {
+      unsub();
+      clearInterval(timer);
+      window.removeEventListener("online", change);
+      window.removeEventListener("offline", change);
+    };
+  }, []);
+  useEffect(() => {
+    document.documentElement.lang = ta ? "ta" : "en";
+    localStorage.setItem("visagam-lang", ta ? "ta" : "en");
+  }, [ta]);
+  useEffect(() => {
+    if (toast) {
+      const id = setTimeout(() => S(""), 6000);
+      return () => clearTimeout(id);
+    }
+  }, [toast]);
+  const data = state.cache?.data,
+    actor = state.session;
+  const stage = data?.settings.shop?.stage || "1a";
+  const visibleRelease = (id) =>
+    !live ||
+    ["1a", "1b", "1c", "2"].indexOf(stage) >=
+      ({ dispatch: 1, wages: 2, vehicles: 3 }[id] || 0);
+  const available = pages
+    .filter(([id]) => visibleRelease(id))
+    .filter(
+      ([id]) =>
+        actor?.role !== "driver" ||
+        ["overview", "collections", "dispatch", "close", "setup"].includes(id),
+    );
+  function go(id) {
+    P(id);
+    T("");
+    Q("");
+    N(false);
+  }
+  const act = (id, args = {}) => A({ id, ...args });
+  if (!data)
+    return live ? (
+      <Login s={state} />
+    ) : (
+      <div className="login">
+        <Brand />
+        <p>{toast || "Opening practice workspace…"}</p>
+      </div>
+    );
+  const current = available.find((x) => x[0] === page) || pages[0],
+    primary = {
+      overview: actor.role === "driver" ? "receipt" : "sale",
+      sales: "sale",
+      collections: "receipt",
+      close: "count",
+      dispatch: "trip",
+      wages: "wage",
+      vehicles: "hire",
+      setup: "opening",
+    }[page];
+  const actions = (menus[page] || [])
+    .filter((id) => !freeShared || id !== "messageRetry")
+    .filter((id) => roles[id]?.includes(actor.role));
+  const tabs = (groupTables[page] || [])
+    .filter((id) => !freeShared || id !== "messages")
+    .filter(
+      (id) =>
+        actor.role !== "driver" ||
+        [
+          "receipts",
+          "funds",
+          "books",
+          "trips",
+          "devices",
+          "events",
+          "queue",
+        ].includes(id),
+    );
+  const table = tabs.includes(tab) ? tab : tabs[0];
+  const queue = state.cache.queue || [];
+  const values = table === "queue" ? queue : Object.values(data[table] || {});
+  const filtered = values
+    .slice()
+    .reverse()
+    .filter(
+      (row) =>
+        !q ||
+        (data.customers[row.customer]?.name || "")
+          .toLowerCase()
+          .includes(q.toLowerCase()) ||
+        Object.values(row).some((v) =>
+          String(v).toLowerCase().includes(q.toLowerCase()),
+        ),
+    );
+  return (
+    <div className="app-shell">
+      {mobile && (
+        <button
+          className="scrim"
+          aria-label="Close navigation"
+          onClick={() => N(false)}
+        />
+      )}
+      <aside className={mobile ? "sidebar show" : "sidebar"}>
+        <Brand />
+        <div className="nav-label">{t("WORKSPACE", "பணியிடம்")}</div>
+        <nav>
+          {available
+            .filter((x) => x[0] !== "setup")
+            .map(([id, en, tm, Icon]) => (
+              <button
+                key={id}
+                onClick={() => go(id)}
+                className={page === id ? "selected" : ""}
+              >
+                <Icon size={18} />
+                {ta ? tm : en}
+              </button>
+            ))}
+        </nav>
+        <div className="nav-end">
+          <button
+            className={page === "setup" ? "selected" : ""}
+            onClick={() => go("setup")}
+          >
+            <Settings2 size={18} />
+            {t("Shop settings", "கடை அமைப்புகள்")}
+          </button>
+          <div className="profile">
+            <span>
+              {actor.role === "owner" ? "VB" : actor.role[0].toUpperCase()}
+            </span>
+            <div>
+              <b>{live ? actor.role : t("Shop owner", "கடை உரிமையாளர்")}</b>
+              <small>
+                {live ? actor.shop : t("Practice workspace", "பயிற்சி பணியிடம்")}
+              </small>
+            </div>
+            {live && (
+              <button aria-label="Sign out" onClick={logout}>
+                <LogOut size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+      </aside>
+      <main className="main">
+        <header className="topbar">
+          <div className="crumb">
+            <button
+              className="mobile-toggle icon-button"
+              aria-label="Open navigation"
+              onClick={() => N(true)}
+            >
+              <Menu size={20} />
+            </button>
+            <span className="storemark">
+              <House size={15} />
+            </span>
+            <img
+              className="header-logo"
+              src="/visagam-logo.png"
+              alt="Visagam Building Materials"
+            />
+            <span>/</span>
+            {current[ta ? 2 : 1]}
+          </div>
+          <div className="top-actions">
+            <span className={"connection " + (!online ? "disconnected" : "")}>
+              <i />
+              {online ? t("Online", "இணையம்") : t("Offline", "இணையமில்லை")}
+            </span>
+            <button className="lang" onClick={() => L(!ta)}>
+              {ta ? "English" : "தமிழ்"}
+            </button>
+          </div>
+        </header>
+        <div className="content">
+          <div className="page-heading">
+            <div>
+              <span className="eyebrow date">
+                <CalendarDays size={13} />
+                {dateLabel(businessDay(), ta, {
+                  weekday: "long",
+                  day: "numeric",
+                  month: "long",
+                  year: "numeric",
+                })}
+              </span>
+              <h1>
+                {page === "overview"
+                  ? t("Daily overview", "இன்றைய மேலோட்டம்")
+                  : current[ta ? 2 : 1]}
+              </h1>
+              <p>
+                {!live
+                  ? t("Practice data", "பயிற்சி தரவு")
+                  : data.settings.shop?.scope || "Pilot"}{" "}
+                <span>·</span> {t("Sayalkudi shop", "சாயல்குடி கடை")}
+              </p>
+            </div>
+            {roles[primary]?.includes(actor.role) && (
+              <button className="button primary" onClick={() => act(primary)}>
+                <Plus size={17} />
+                {forms[primary][0][ta ? 1 : 0]}
+              </button>
+            )}
+          </div>
+          {(state.lastError || queue.length > 0) && (
+            <div className="notice">
+              <span>
+                {state.lastError ||
+                  queue.length +
+                    " " +
+                    t(
+                      "device entries awaiting sync or review",
+                      "சாதன பதிவுகள் நிலுவை",
+                    )}
+              </span>
+              <button
+                onClick={() => {
+                  go("setup");
+                  T("queue");
+                  void sync();
+                }}
+              >
+                {t("Review", "ஆய்வு")}
+              </button>
+            </div>
+          )}
+          {page === "overview" ? (
+            <Dashboard
+              data={data}
+              actor={actor}
+              t={t}
+              ta={ta}
+              go={go}
+              act={act}
+            />
+          ) : (
+            <>
+              <div className="actions" key={page}>
+                {actions
+                  .filter((a) => a !== primary)
+                  .slice(0, 1)
+                  .map((id) => (
+                    <button key={id} onClick={() => act(id)}>
+                      {forms[id][0][ta ? 1 : 0]}
+                      <Plus size={13} />
+                    </button>
+                  ))}
+                {actions.filter((a) => a !== primary).length > 1 && (
+                  <details className="more-actions">
+                    <summary>{t("More actions", "மேலும் செயல்கள்")}</summary>
+                    <div>
+                      {actions
+                        .filter((a) => a !== primary)
+                        .slice(1)
+                        .map((id) => (
+                          <button
+                            key={id}
+                            onClick={(ev) => {
+                              ev.currentTarget.closest("details").open = false;
+                              act(id);
+                            }}
+                          >
+                            {forms[id][0][ta ? 1 : 0]}
+                          </button>
+                        ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+              {page === "close" && actor.role !== "driver" && (
+                <Reconcile data={data} actor={actor} t={t} queue={queue} />
+              )}
+              {page === "setup" && actor.role === "owner" && (
+                <button
+                  className="button secondary"
+                  onClick={() => act("import")}
+                >
+                  {t("Import signed openings", "தொடக்க இருப்பு இறக்குமதி")}
+                </button>
+              )}
+              {page === "setup" && (
+                <div className="ops-line">
+                  <span>
+                    {t("Last server backup", "கடைசி காப்புப்பிரதி")}:{" "}
+                    {data.settings.backup?.at
+                      ? new Date(data.settings.backup.at).toLocaleString()
+                      : t("No verified backup yet", "இன்னும் உறுதிசெய்யப்படவில்லை")}
+                  </span>
+                  {actor.role === "owner" && (
+                    <button
+                      className="text-btn"
+                      onClick={() => download("visagam-workspace.json", data)}
+                    >
+                      <Download size={15} />
+                      {t("Export records", "பதிவிறக்கு")}
+                    </button>
+                  )}
+                  {live && actor.role === "owner" && (
+                    <button onClick={() => act("access")}>
+                      {t("Manage access", "அனுமதி")}
+                    </button>
+                  )}
+                </div>
+              )}
+              <section className="panel table-panel">
+                <div className="tabs">
+                  {tabs.map((k) => (
+                    <button
+                      className={table === k ? "active" : ""}
+                      key={k}
+                      onClick={() => {
+                        T(k);
+                        Q("");
+                      }}
+                    >
+                      {tableNames[k][ta ? 1 : 0]}
+                    </button>
+                  ))}
+                </div>
+                <div className="panel-heading">
+                  <h2>{tableNames[table]?.[ta ? 1 : 0]}</h2>
+                  <label className="search">
+                    <Search size={15} />
+                    <input
+                      aria-label="Search records"
+                      placeholder={t("Search records", "தேடுக")}
+                      value={q}
+                      onChange={(e) => Q(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <Register
+                  table={table}
+                  canRename={actor.role === "owner"}
+                  rows={filtered}
+                  act={act}
+                  data={data}
+                  t={t}
+                  ta={ta}
+                />
+              </section>
+            </>
+          )}
+          <footer className="footer">
+            <span>
+              <Layers3 size={13} /> Visagam Building Materials
+            </span>
+            <span>
+              {live
+                ? t("Shared shop ledger", "பகிர்ந்த கடை கணக்கு")
+                : t(
+                    "Practice workspace · saved on this device",
+                    "பயிற்சி பணியிடம் · சாதனத்தில் சேமிப்பு",
+                  )}
+            </span>
+          </footer>
+        </div>
+      </main>
+      {modal &&
+        (modal.id === "statement" ? (
+          <Statement
+            row={modal.row}
+            table={modal.table}
+            t={t}
+            data={data}
+            onClose={() => A(null)}
+          />
+        ) : modal.id === "import" ? (
+          <OpeningImport t={t} onClose={() => A(null)} />
+        ) : modal.id === "print" ? (
+          <PrintBill
+            row={modal.row}
+            data={data}
+            ta={ta}
+            onClose={() => A(null)}
+          />
+        ) : modal.id === "access" ? (
+          <Access t={t} onClose={() => A(null)} />
+        ) : modal.id === "detail" ? (
+          <Modal
+            title={tableNames[modal.table][ta ? 1 : 0]}
+            onClose={() => A(null)}
+          >
+            <dl className="details">
+              {Object.entries(modal.row)
+                .filter(([k]) => k !== "fingerprint")
+                .map(([k, v]) => (
+                  <React.Fragment key={k}>
+                    <dt>{k}</dt>
+                    <dd>
+                      {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                    </dd>
+                  </React.Fragment>
+                ))}
+            </dl>
+            {modal.row.attachment && (
+              <button
+                className="button secondary"
+                onClick={() =>
+                  getAttachment(modal.row, data, actor).catch((e) =>
+                    S(e.message),
+                  )
+                }
+              >
+                {t("Download document", "ஆவணம் பதிவிறக்கு")}
+              </button>
+            )}
+            {modal.table === "queue" && (
+              <button
+                className="button secondary"
+                onClick={async () =>
+                  download("visagam-device-queue.json", await exportQueue())
+                }
+              >
+                Export device records
+              </button>
+            )}
+            {modal.table === "queue" && modal.row.state === "rejected" && (
+              <button
+                className="button primary"
+                onClick={async () => {
+                  try {
+                    await referEntry(modal.row.id);
+                    A(null);
+                    S(
+                      t(
+                        "Sent to owner review",
+                        "உரிமையாளர் ஆய்வுக்கு அனுப்பப்பட்டது",
+                      ),
+                    );
+                  } catch (e) {
+                    S(e.message);
+                  }
+                }}
+              >
+                {t("Send to owner review", "உரிமையாளர் ஆய்வுக்கு அனுப்பு")}
+              </button>
+            )}
+          </Modal>
+        ) : (
+          <Entry
+            action={modal.id}
+            initial={modal.initial}
+            ta={ta}
+            actor={actor}
+            workspace={state.cache}
+            data={data}
+            onClose={() => A(null)}
+            onSaved={(r) =>
+              S(
+                r.status === "review"
+                  ? r.reason
+                  : r.receiptNumber
+                    ? t("Receipt ", "ரசீது ") +
+                      r.receiptNumber +
+                      " · " +
+                      (r.status === "queued"
+                        ? t("Saved on this device", "சாதனத்தில் சேமிக்கப்பட்டது")
+                        : t("Saved", "சேமிக்கப்பட்டது"))
+                    : r.status === "queued"
+                      ? t("Saved on this device", "சாதனத்தில் சேமிக்கப்பட்டது")
+                      : t("Entry posted", "பதிவு சேமிக்கப்பட்டது"),
+              )
+            }
+          />
+        ))}
+      {toast && (
+        <div className="toast" role="status">
+          <Check size={16} />
+          {toast}
+          <button onClick={() => S("")} aria-label="Dismiss">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

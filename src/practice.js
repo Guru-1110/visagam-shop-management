@@ -1,0 +1,198 @@
+import {
+  businessDay,
+  emptyData,
+  memoryStore,
+  post,
+} from "../functions/ledger.js";
+export const practiceActor = {
+  shop: "practice",
+  uid: "Owner",
+  device: "Counter",
+  role: "owner",
+};
+export async function practiceData() {
+  const s = emptyData(),
+    db = memoryStore(s);
+  const today = businessDay(),
+    now = Date.now();
+  for (const [uid, role, device] of [
+    ["Owner", "owner", "Counter"],
+    ["Kumar", "driver", "Tractor phone"],
+  ]) {
+    db.set("members", uid, { role, active: true });
+    db.set("devices", device, { uid, active: true, expected: true });
+  }
+  db.set("settings", "shop", { scope: "Pilot", stage: "2" });
+  let seq = 0;
+  const emit = async (type, p, day = today, actor = practiceActor) => {
+    const id = "sample-" + String(++seq).padStart(3, "0");
+    const at = Date.parse(day + "T10:00:00+05:30") + seq * 60000;
+    await post(
+      db,
+      {
+        id,
+        day,
+        type,
+        uid: actor.uid,
+        shop: actor.shop,
+        device: actor.device,
+        p,
+      },
+      actor,
+      at,
+    );
+    return id;
+  };
+  const older = (n) => businessDay(new Date(now - n * 86400000)),
+    first = older(6);
+  const people = [
+    "Murugan Builders",
+    "A. Selvaraj",
+    "Sri Sakthi Homes",
+    "R. Meenakshi",
+    "Pandian Construction",
+  ];
+  for (const customer of people)
+    await emit(
+      "customer",
+      { customer, limit: 20000000, collector: "Kumar" },
+      first,
+    );
+  await emit(
+    "book",
+    { book: "CT", collector: "Owner", start: 1, end: 500 },
+    first,
+  );
+  await emit(
+    "book",
+    { book: "DR", collector: "Kumar", start: 101, end: 300 },
+    first,
+  );
+  const catalog = [
+    ["M-Sand", "unit", 138000],
+    ["Cement", "bag", 39000],
+    ["Red bricks", "piece", 850],
+    ["P-Sand", "unit", 195000],
+    ["20 mm jelly", "unit", 165000],
+  ];
+  for (const [material, unit, rate] of catalog) {
+    await emit("material", { material, unit, rate }, first);
+    await emit(
+      "opening",
+      {
+        kind: "Godown stock",
+        ref: material + " start",
+        subject: material,
+        quantity: unit === "piece" ? 10000000 : unit === "bag" ? 500000 : 50000,
+        ownerSign: "Practice owner",
+        accountant: "Practice accountant",
+      },
+      first,
+    );
+  }
+  for (const [vehicle, kind] of [
+    ["Tractor 01", "Tractor"],
+    ["Tipper 02", "Lorry"],
+    ["JCB 01", "JCB"],
+  ])
+    await emit("vehicle", { vehicle, kind, ownership: "Owned" }, first);
+  await emit(
+    "worker",
+    { worker: "Kumar", basis: "Day", rate: 80000, standby: null },
+    first,
+  );
+  await emit(
+    "opening",
+    {
+      kind: "Drawer",
+      ref: "Cash start",
+      amount: 350000,
+      ownerSign: "Practice owner",
+      accountant: "Practice accountant",
+    },
+    first,
+  );
+  let index = 0,
+    serial = 1;
+  for (let i = 6; i >= 0; i--) {
+    const day = older(i);
+    for (let j = 0; j < (i === 0 ? 5 : 2); j++) {
+      const customer = people[(index + j) % people.length],
+        [material, unit, rate] = catalog[(index + j) % 5],
+        quantity = (unit === "piece" ? 500 : unit === "bag" ? 20 : 2) * 1000,
+        load = "L-" + (2401 + index),
+        bill = "VB-" + (1041 + index);
+      const dueDate = businessDay(new Date(now + 7 * 86400000));
+      await emit(
+        "sale",
+        {
+          customer,
+          site: ["Mukaiyur", "Sayalkudi", "Kadaladi"][j % 3],
+          material,
+          unit,
+          quantity,
+          rate,
+          tax: 0,
+          delivery: 25000,
+          bill,
+          load,
+          dueDate,
+        },
+        day,
+      );
+      if (j !== 1 || i % 2 === 0) {
+        const driver = i === 0 && j === 2,
+          actor = driver
+            ? {
+                ...practiceActor,
+                uid: "Kumar",
+                device: "Tractor phone",
+                role: "driver",
+              }
+            : practiceActor;
+        await emit(
+          "receipt",
+          {
+            customer,
+            target: load,
+            mode: "Cash",
+            amount: Math.round(
+              ((quantity * rate) / 1000 + 25000) * (j % 2 ? 0.5 : 1),
+            ),
+            book: driver ? "DR" : "CT",
+            serial: driver ? 101 : serial++,
+          },
+          day,
+          actor,
+        );
+      }
+      if (i === 0) {
+        const trip = await emit(
+          "trip",
+          {
+            ref: "DS-" + (311 + j),
+            route: "Godown → customer",
+            material,
+            quantity,
+            vehicle: j % 2 ? "Tipper 02" : "Tractor 01",
+            driver: "Kumar",
+            load,
+          },
+          day,
+        );
+        if (j < 3)
+          await emit(
+            "deliver",
+            { ref: trip, evidence: "Site supervisor" },
+            day,
+          );
+      }
+      index++;
+    }
+    if (i > 0) {
+      await emit("count", { amount: s.funds.drawer.balance }, day);
+      await emit("close", { reason: "Training day reconciled" }, day);
+    }
+  }
+  return s;
+}

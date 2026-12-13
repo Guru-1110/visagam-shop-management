@@ -1,0 +1,9 @@
+[
+  {
+    "kind": "Drawer",
+    "ref": "EXAMPLE-REPLACE-001",
+    "amount": 0,
+    "ownerSign": "Replace with signed count reference",
+    "accountant": "Replace with accountant verification reference"
+  }
+]
