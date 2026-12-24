@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { X, Check } from "lucide-react";
-import { businessDay, printSizes } from "../functions/ledger.js";
+import { X, Check, Plus } from "lucide-react";
+import { businessDay, itemAmount, maxItems, printSizes } from "../functions/ledger.js";
 import {
   billMoney,
   billTotal,
@@ -8,8 +8,9 @@ import {
   daysFrom,
   deliveryFor,
   findCustomer,
+  typedItem,
 } from "./bills.js";
-import { forms, labels, optionsTa, choices, typedChoices } from "./forms.js";
+import { forms, itemFields, labels, optionsTa, choices, typedChoices } from "./forms.js";
 import { say } from "./messages.js";
 import { submit, nextReceipt, hasSms } from "./store.js";
 export const rupees = (v) =>
@@ -19,6 +20,7 @@ export const rupees = (v) =>
     minimumFractionDigits: v % 100 ? 2 : 0,
     maximumFractionDigits: 2,
   }).format((v || 0) / 100);
+const newLoad = () => "L-" + crypto.randomUUID();
 export function Modal({ title, children, onClose, wide = false }) {
   const ref = useRef();
   useEffect(() => {
@@ -75,7 +77,10 @@ export function Entry({
       v.unit = data.stock[v.material]?.unit || "unit";
       v.rate = (data.stock[v.material]?.rate ?? 0) / 100;
       v.quantity = "1";
-      v.load ||= "L-" + crypto.randomUUID();
+      v.added = [];
+    }
+    if (["sale", "jcb"].includes(action)) {
+      v.load ||= newLoad();
       v.dueDate = daysFrom(data.settings.shop?.payDays ?? 7);
     }
     if (action === "book" && !initial?.collector) {
@@ -95,26 +100,47 @@ export function Entry({
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [file, setFile] = useState(null);
+  // The registered unit and price come with the material.
+  const priced = (item, material) => ({
+    ...item,
+    material,
+    unit: data.stock[material]?.unit || item.unit,
+    rate: (data.stock[material]?.rate ?? 0) / 100,
+  });
+  // Every change on a bill can change its total.
+  function settle(next, key) {
+    // "Paid in full" keeps that box at the rest of the bill until someone types in it.
+    if (key === next.full) next.full = "";
+    if (next.full) {
+      const other = Number(next[next.full === "paid" ? "digital" : "paid"] || 0);
+      next[next.full] = String(Math.max(0, billTotal(next) - Math.round(other * 100)) / 100);
+    }
+    // The owner agreed to the amount on the screen, so any change asks again.
+    if (key !== "approve") next.approve = false;
+    return next;
+  }
+  const billItem = (v) => Object.fromEntries([...itemFields, "load"].map((k) => [k, v[k]]));
+  // The first item is part of the form's own values. "added" holds the others.
+  const changeItems = (change) =>
+    setValues((v) => {
+      const [first, ...added] = change([billItem(v), ...v.added]);
+      return settle({ ...v, ...first, added });
+    });
+  const updateItem = (i, key, value) =>
+    changeItems((items) =>
+      items.map((x, n) =>
+        n !== i ? x : key === "material" ? priced(x, value) : { ...x, [key]: value },
+      ),
+    );
   function update(key, value) {
     setValues((v) => {
       const next = { ...v, [key]: value };
       if (key === "material" && action === "returnStock") next.load = "";
       if (key === "ref" && action === "reverseReceipt")
         next.closedShort = next.closedExtra = "";
-      if (key === "material" && action === "sale") {
-        next.unit = data.stock[value]?.unit || v.unit;
-        next.rate = (data.stock[value]?.rate ?? 0) / 100;
-      }
-      if (action === "sale") {
-        // "Paid in full" keeps that box at the rest of the bill until someone types in it.
-        if (key === next.full) next.full = "";
-        if (next.full) {
-          const other = Number(next[next.full === "paid" ? "digital" : "paid"] || 0);
-          next[next.full] = String(Math.max(0, billTotal(next) - Math.round(other * 100)) / 100);
-        }
-        // The owner agreed to the amount on the screen, so any change asks again.
-        if (key !== "approve") next.approve = false;
-      }
+      // A bill can have several items, so the load decides which material goes.
+      if (key === "load" && action === "trip")
+        next.material = data.loads[value]?.material || v.material;
       if (key === "kind" && "subject" in v) next.subject = "";
       if (key === "collector") next.forDevice = "";
       if (key === "book") next.serial = (data.books[value]?.last || 0) + 1;
@@ -122,7 +148,7 @@ export function Entry({
         next.target = "";
         next.reserve = "";
       }
-      return next;
+      return ["sale", "jcb"].includes(action) ? settle(next, key) : next;
     });
   }
   // The three buttons under the bill total.
@@ -134,7 +160,7 @@ export function Entry({
         return { ...v, paid: "", digital: "", [way]: full, full: way, payLater: false, approve: false };
       return { ...v, ...(settled && { paid: "", digital: "" }), full: "", payLater: true, approve: false };
     });
-  const bill = action === "sale" ? billMoney(values, data) : null,
+  const bill = ["sale", "jcb"].includes(action) ? billMoney(values, data) : null,
     credit = bill?.unpaid > 0 && values.payLater,
     // Someone other than the owner sends the bill to the owner's phone.
     asks = credit && bill.needsOwner && actor.role !== "owner",
@@ -143,7 +169,7 @@ export function Entry({
     late = action === "count" && closingDay(data) < businessDay();
   const [more, setMore] = useState(false);
   const auto =
-    action === "receipt" || (action === "sale" && bill.cash + bill.digital > 0);
+    action === "receipt" || bill?.cash + bill?.digital > 0;
   const nextSlips = () => {
     const first = nextReceipt(workspace, values.book);
     if (first == null) return t("Book full", "புத்தகம் முடிந்தது");
@@ -162,26 +188,36 @@ export function Entry({
     try {
       const p =
         action === "renameCustomer" ? { customer: initial.customer } : {};
+      const toEntry = ({ key, kind }, val) => {
+        if (["money", "quantity", "number"].includes(kind)) {
+          const n = Number(val);
+          if (!Number.isFinite(n) || n < 0)
+            throw Error("Check " + labels[key][0]);
+          return kind === "money"
+            ? Math.round(n * 100)
+            : kind === "quantity"
+              ? Math.round(n * 1000)
+              : n;
+        }
+        return kind === "check" ? !!val : String(val ?? "").trim();
+      };
       for (const field of fields) {
         if (
           (field.show && !field.show(values, data)) ||
           (auto && field.key === "serial")
         )
           continue;
-        const { key, kind } = field,
-          val = values[key];
+        const val = values[field.key];
         if (field.optional && (val === "" || val == null)) continue;
-        if (["money", "quantity", "number"].includes(kind)) {
-          const n = Number(val);
-          if (!Number.isFinite(n) || n < 0)
-            throw Error("Check " + labels[key][0]);
-          p[key] =
-            kind === "money"
-              ? Math.round(n * 100)
-              : kind === "quantity"
-                ? Math.round(n * 1000)
-                : n;
-        } else p[key] = kind === "check" ? !!val : String(val ?? "").trim();
+        p[field.key] = toEntry(field, val);
+      }
+      // One item is sent as it always was. Several are sent together, in one entry.
+      if (values.added?.length) {
+        for (const key of [...itemFields, "load"]) delete p[key];
+        p.items = [billItem(values), ...values.added].map((x) => ({
+          load: x.load,
+          ...Object.fromEntries(perItem.map((f) => [f.key, toEntry(f, x[f.key])])),
+        }));
       }
       // "Outside driver" and "Add new supplier" are sent as the name typed for them.
       for (const key of ["driver", "supplier", "subject"])
@@ -191,6 +227,9 @@ export function Entry({
         const match = findCustomer(data, p.customer);
         if (match) p.customer = match.id;
         else p.newCustomer = true;
+      }
+      if (action === "jcb") p.load = values.load;
+      if (bill) {
         if (bill.cash + bill.digital > bill.total) throw Error("Payment exceeds bill");
         if (bill.unpaid && !values.payLater && !values.reserve)
           throw Error("Enter the payment or choose Pay later");
@@ -233,9 +272,11 @@ export function Entry({
       setBusy(false);
     }
   }
-  const drawField = (f) => {
+  const drawField = (f, item, i) => {
     const { key, kind } = f,
       ls = f.label || labels[key],
+      from = item || values,
+      change = (value) => (item ? updateItem(i, key, value) : update(key, value)),
       list = f.source ? choices(f.source, data, actor, values, ta) : [];
     return (
       <label
@@ -249,8 +290,8 @@ export function Entry({
         {kind === "select" ? (
           <select
             required={!f.optional}
-            value={values[key] ?? ""}
-            onChange={(e) => update(key, e.target.value)}
+            value={from[key] ?? ""}
+            onChange={(e) => change(e.target.value)}
           >
             <option value="">{t("Select", "தேர்ந்தெடு")}</option>
             {list.map(([id, label]) => (
@@ -297,12 +338,12 @@ export function Entry({
                 key === "reason" || key === "note" ? 500 : 120
               }
               placeholder={key === "customer" && kind === "combo" ? t("Type a name or choose a saved customer", "பெயரை உள்ளிடவும் அல்லது தேர்ந்தெடுக்கவும்") : undefined}
-              list={kind === "combo" ? "list-" + key : undefined}
-              value={values[key] ?? ""}
-              onChange={(e) => update(key, e.target.value)}
+              list={kind === "combo" ? "list-" + key + (i || "") : undefined}
+              value={from[key] ?? ""}
+              onChange={(e) => change(e.target.value)}
             />
             {kind === "combo" && (
-              <datalist id={"list-" + key}>
+              <datalist id={"list-" + key + (i || "")}>
                 {list.map(([id, label]) => (
                   <option key={id} value={key === "customer" ? label : id} />
                 ))}
@@ -319,7 +360,54 @@ export function Entry({
       (!auto ||
         (f.key !== "serial" &&
           !(f.key === "book" && choices("myBooks", data, actor).length === 1))) &&
-      (more || !advanced(f)),
+      (more || !advanced(f)) &&
+      // The app numbers the loads itself when there are several.
+      !(f.key === "load" && values.added?.length),
+  );
+  const perItem = action === "sale" ? fields.filter((f) => itemFields.includes(f.key)) : [],
+    items = action === "sale" ? [billItem(values), ...values.added] : [],
+    several = items.length > 1;
+  const itemList = (
+    <div className="bill-items">
+      {items.map((item, i) => (
+        <fieldset key={item.load} className={several ? "bill-item" : undefined}>
+          {several && (
+            <legend>
+              {t("Item", "பொருள்")} {i + 1}
+            </legend>
+          )}
+          <div className="form-grid">{perItem.map((f) => drawField(f, item, i))}</div>
+          <p className="item-amount">
+            <span>{t("Item amount", "பொருளின் தொகை")} <b>{rupees(itemAmount(typedItem(item)))}</b></span>
+            {several && (
+              <button
+                type="button"
+                className="text-btn"
+                aria-label={t("Remove item", "பொருளை நீக்கு") + " " + (i + 1)}
+                onClick={() => changeItems((all) => all.filter((_, n) => n !== i))}
+              >
+                {t("Remove", "நீக்கு")}
+              </button>
+            )}
+          </p>
+        </fieldset>
+      ))}
+      {items.length < maxItems && (
+        <button
+          type="button"
+          className="button secondary add-item"
+          onClick={() =>
+            changeItems((all) => [
+              ...all,
+              { material: "", unit: "", quantity: "1", rate: "", load: newLoad() },
+            ])
+          }
+        >
+          <Plus size={16} />
+          {t("Add item", "பொருள் சேர்")}
+        </button>
+      )}
+    </div>
   );
   const payButton = (way, label) => (
     <button
@@ -395,7 +483,19 @@ export function Entry({
               )}
             </p>
           )}
-          <div className="form-grid">{shown.filter((f) => !f.pay).map(drawField)}</div>
+          {action === "sale" && (
+            <>
+              <div className="form-grid">
+                {shown.filter((f) => ["customer", "site"].includes(f.key)).map((f) => drawField(f))}
+              </div>
+              {itemList}
+            </>
+          )}
+          <div className="form-grid">
+            {shown
+              .filter((f) => !f.pay && !(action === "sale" && ["customer", "site", ...itemFields].includes(f.key)))
+              .map((f) => drawField(f))}
+          </div>
           {delivery !== "clear" && <PaymentMark state={delivery} t={t} />}
           {["sale", "receipt"].includes(action) && (
             <button
@@ -409,7 +509,7 @@ export function Entry({
                 : t("More details", "மேலும் விவரங்கள்")}
             </button>
           )}
-          {action === "sale" && (
+          {bill && (
             <div className="bill-total">
               <span>{t("Bill total", "பில் மொத்தம்")} <b>{rupees(bill.total)}</b></span>
               <div className="pay-ways">
@@ -419,10 +519,10 @@ export function Entry({
               </div>
             </div>
           )}
-          {action === "sale" && (
+          {bill && (
             <>
-              <div className="form-grid">{shown.filter((f) => f.pay).map(drawField)}</div>
-              <BillNotes {...{ bill, credit, asks, actor, values, update, t, ta }} />
+              <div className="form-grid">{shown.filter((f) => f.pay).map((f) => drawField(f))}</div>
+              <BillNotes {...{ bill, credit, asks, actor, values, update, t, ta, jcb: action === "jcb" }} />
             </>
           )}
           {(action !== "sale" || more) &&
@@ -533,7 +633,7 @@ export const PaymentMark = ({ state, t }) =>
     </p>
   );
 // Says what happens to the money that is not in the drawer yet.
-function BillNotes({ bill, credit, asks, actor, values, update, t, ta }) {
+function BillNotes({ bill, credit, asks, actor, values, update, t, ta, jcb }) {
   const { unpaid, digital, advance, needsOwner } = bill,
     unpaidText = rupees(unpaid);
   const why = bill.credit.approved
@@ -569,10 +669,9 @@ function BillNotes({ bill, credit, asks, actor, values, update, t, ta }) {
           {asks && (
             <>
               {" "}
-              {t(
-                "The owner must approve this bill. Do not deliver yet. Money taken now is recorded at once.",
-                "உரிமையாளர் இந்த பில்லை ஏற்க வேண்டும். இன்னும் விநியோகிக்க வேண்டாம். இப்போது பெற்ற பணம் உடனே பதிவாகும்.",
-              )}
+              {t("The owner must approve this bill.", "உரிமையாளர் இந்த பில்லை ஏற்க வேண்டும்.")}{" "}
+              {!jcb && t("Do not deliver yet.", "இன்னும் விநியோகிக்க வேண்டாம்.")}{" "}
+              {t("Money taken now is recorded at once.", "இப்போது பெற்ற பணம் உடனே பதிவாகும்.")}
               {!navigator.onLine &&
                 " " +
                   t(

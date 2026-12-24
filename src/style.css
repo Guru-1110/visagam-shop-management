@@ -1331,6 +1331,13 @@ select {
 .b-not-verified, .b-waiting, .b-may-deliver { background: #fbf0d5; color: #8b651d; }
 .b-do-not-deliver, .b-refused { background: #f8e5df; color: #a24831; }
 .b-approved { background: #e8f1e4; color: #4a6c44; }
+/* The items of a bill. With one item there is no frame, so a small bill looks as simple as before. */
+.bill-items { display: grid; gap: 12px; margin: 14px 0; }
+.bill-items fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.bill-items .bill-item { padding: 10px 12px 12px; border: 1px solid #d1d8ce; border-radius: 8px; }
+.bill-item legend { padding: 0 6px; font-size: 13px; font-weight: 700; }
+.item-amount { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin: 8px 0 0; font-size: 13px; }
+.add-item { justify-self: start; min-height: 40px; }
 .pay-ways { display: flex; flex-wrap: wrap; gap: .5rem; }
 .pay-ways [aria-pressed="true"] { background: #105451; border-color: #105451; color: #fff; }
 .bill-total + .form-grid { margin-bottom: 14px; }

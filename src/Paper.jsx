@@ -3,8 +3,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Check, Printer, X } from "lucide-react";
-import { businessDay, printSizes, roles } from "../functions/ledger.js";
-import { deliveryFor, unverified, waitingFor } from "./bills.js";
+import {
+  billItems, businessDay, itemAmount, jcbWork, printSizes, roles, saleTotal, slipCode,
+} from "../functions/ledger.js";
+import { billOf, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { Modal, PaymentActions, PaymentMark, rupees } from "./Entry.jsx";
 import { optionsTa } from "./forms.js";
 import { personName } from "./names.js";
@@ -38,7 +40,8 @@ const printedBefore = (rows, queue, kind) =>
   );
 
 function PaperModal({ title, kind, rows, marks, queue, data, t, auto, tools, foot, onClose, children }) {
-  const again = printedBefore(rows, queue, kind),
+  // A provisional slip is not a bill, so its prints are not counted.
+  const again = kind !== "slip" && printedBefore(rows, queue, kind),
     [size, setSize] = useState(() => {
       const chosen = data.settings.shop?.printSize;
       return printSizes.includes(chosen) ? chosen : printSizes[0];
@@ -62,7 +65,7 @@ function PaperModal({ title, kind, rows, marks, queue, data, t, auto, tools, foo
     flushSync(() => setCopy(again ? "duplicate" : "original"));
     // Note the print first, so closing the app cannot give a second "original". The note is
     // kept on this device; a slow connection must not hold up the paper.
-    await Promise.race([
+    if (kind !== "slip") await Promise.race([
       submit("printed", { kind, ref: rows[0].id }, businessDay(), null, false).catch(() => {}),
       new Promise((ok) => setTimeout(ok, 1500)),
     ]);
@@ -75,7 +78,7 @@ function PaperModal({ title, kind, rows, marks, queue, data, t, auto, tools, foo
   useEffect(() => {
     const before = () => {
       // Printed from Chrome's own menu, so nothing was noted. Never call that an original.
-      if (!latest.current.copy) flushSync(() => setCopy("duplicate"));
+      if (!latest.current.copy && kind !== "slip") flushSync(() => setCopy("duplicate"));
     };
     const after = () => {
       setCopy(null);
@@ -149,22 +152,57 @@ const when = (row, ta) =>
     : "");
 const add = (rows, field) => rows.reduce((n, x) => n + (x[field] || 0), 0);
 
+// The items of a bill or a slip.
+function Items({ lines, t, ta }) {
+  const unit = (x) => (ta ? optionsTa[x] || x : x);
+  return (
+    <table className="paper-items">
+      <thead>
+        <tr>
+          <th>{t("Item", "பொருள்")}</th>
+          <th>{t("Qty", "அளவு")}</th>
+          <th>{t("Rate", "விலை")}</th>
+          <th>{t("Amount", "தொகை")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {lines.map((line) => (
+          <tr key={line.id}>
+            <td>{line.material}</td>
+            <td>
+              {line.working
+                ? line.working + " " + t("min", "நிமிடம்")
+                : line.quantity == null
+                  ? "—"
+                  : (line.quantity / 1000).toLocaleString("en-IN", { maximumFractionDigits: 3 }) + " " + unit(line.unit)}
+            </td>
+            <td>{line.rate == null ? "—" : rupees(line.rate) + (line.working ? t("/hour", "/மணி") : "")}</td>
+            <td>
+              {rupees(
+                line.amount ??
+                  line.total - (line.travelFee || 0) - (line.delivery || 0) - (line.tax || 0),
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 export function PrintBill({ row, data, queue, ta, actor, act, auto, onClose, onCancelBill }) {
   const t = (a, b) => (ta ? b : a);
-  const lines = Object.values(data.loads).filter((x) => x.bill === row.bill && x.customer === row.customer),
-    total = add(lines, "total"),
-    due = add(lines, "due"),
+  const { lines, total, due } = billOf(data, row),
     paid = row.cancelled ? 0 : total - due;
-  const checks = lines.map((x) => deliveryFor(data, x)),
+  const heads = lines.filter((x) => !x.part),
+    checks = heads.map((x) => deliveryFor(data, x)),
     state = ["hold", "warn"].find((x) => checks.includes(x)),
-    held = lines[checks.indexOf(state)];
+    held = heads[checks.indexOf(state)];
   // Bank money on this bill that nobody has found in the bank yet.
   const pending = unverified(data).filter((r) => !row.cancelled && lines.some((x) => x.id === r.target)),
     checking = Math.min(due, add(pending, "amount")),
     ways = [...new Set(pending.map((r) => (ta ? optionsTa[r.mode] : r.mode)))].join(", ");
   const sites = [...new Set(lines.map((x) => x.site).filter(Boolean))],
     dueDates = lines.filter((x) => x.due > 0).map((x) => x.dueDate).sort();
-  const unit = (x) => (ta ? optionsTa[x] || x : x);
   return (
     <PaperModal
       {...{ data, queue, t, auto, onClose }}
@@ -201,36 +239,10 @@ export function PrintBill({ row, data, queue, ta, actor, act, auto, onClose, onC
           [t("Date", "தேதி"), when(lines[0] || row, ta)],
           [t("Customer", "வாடிக்கையாளர்"), data.customers[row.customer]?.name || row.customer, "text"],
           sites.length > 0 && [t("Site", "இடம்"), sites.join(", "), "text"],
+          lines[0].slip && [t("Slip code", "சீட்டு குறியீடு"), lines[0].slip],
         ]}
       />
-      <table className="paper-items">
-        <thead>
-          <tr>
-            <th>{t("Item", "பொருள்")}</th>
-            <th>{t("Qty", "அளவு")}</th>
-            <th>{t("Rate", "விலை")}</th>
-            <th>{t("Amount", "தொகை")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {lines.map((line) => (
-            <tr key={line.id}>
-              <td>{line.material}</td>
-              <td>
-                {line.working
-                  ? line.working + " " + t("min", "நிமிடம்")
-                  : line.quantity == null
-                    ? "—"
-                    : (line.quantity / 1000).toLocaleString("en-IN", { maximumFractionDigits: 3 }) + " " + unit(line.unit)}
-              </td>
-              <td>{line.rate == null ? "—" : rupees(line.rate) + (line.working ? t("/hour", "/மணி") : "")}</td>
-              <td>
-                {rupees(line.total - (line.travelFee || 0) - (line.delivery || 0) - (line.tax || 0))}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <Items {...{ lines, t, ta }} />
       <Facts
         rows={[
           ...[
@@ -311,6 +323,66 @@ export function PrintReceipt({ row, data, queue, ta, auto, onClose, onReverse })
   );
 }
 
+// The bill as it is known on this phone, before it is sent and gets its number.
+function unsentBill({ type, p }) {
+  if (type === "sale")
+    return { lines: billItems(p).map((x) => ({ ...x, id: x.load, amount: itemAmount(x) })), total: saleTotal(p) };
+  const work = jcbWork(p);
+  return {
+    ...work,
+    lines: [{ ...work, id: p.load, material: "JCB", unit: "hour", rate: p.rate, amount: work.total - work.travelFee }],
+  };
+}
+// For a customer who cannot wait for the signal. It never looks like a bill.
+export function PrintSlip({ event, data, queue, ta, auto, onClose }) {
+  const t = (a, b) => (ta ? b : a),
+    { p } = event,
+    { lines, total, travelFee } = unsentBill(event),
+    cash = p.paid || 0,
+    due = total - cash,
+    later = p.payLater && !p.reserve && !p.approve,
+    wait = event.type === "sale" ? " " + t("Do not deliver yet", "இன்னும் விநியோகிக்க வேண்டாம்") : "";
+  return (
+    <PaperModal
+      {...{ data, queue, t, auto, onClose }}
+      title={t("Provisional slip", "தற்காலிக சீட்டு")}
+      kind="slip"
+      rows={[event]}
+      marks={[
+        t("Not a final bill", "இது இறுதி பில் அல்ல"),
+        p.digital > 0 && t("Payment not verified.", "பணம் சரிபார்க்கப்படவில்லை.") + wait,
+        later && t("Credit not confirmed yet.", "கடன் இன்னும் உறுதியாகவில்லை.") + wait,
+      ]}
+    >
+      <h2>{t("Provisional slip", "தற்காலிக சீட்டு")}</h2>
+      <Facts
+        rows={[
+          [t("Slip code", "சீட்டு குறியீடு"), slipCode(event.id), "strong"],
+          [t("Date", "தேதி"), when({ day: event.day, at: event.created }, ta)],
+          [t("Customer", "வாடிக்கையாளர்"), data.customers[p.customer]?.name || p.customer, "text"],
+          [t("Site", "இடம்"), p.site, "text"],
+        ]}
+      />
+      <Items {...{ lines, t, ta }} />
+      <Facts
+        rows={[
+          travelFee > 0 && [t("Travel", "பயணம்"), rupees(travelFee)],
+          p.delivery > 0 && [t("Delivery", "போக்குவரத்து"), rupees(p.delivery)],
+          p.tax > 0 && [t("Tax", "வரி"), rupees(p.tax)],
+          [t("Total", "மொத்தம்"), rupees(total), "strong"],
+          [t("Paid", "செலுத்தியது"), rupees(cash)],
+          [t("Balance due", "நிலுவை"), rupees(due), "strong"],
+          p.digital > 0 && [
+            `${t("Of this, being verified", "இதில் சரிபார்ப்பில் உள்ளது")} (${ta ? optionsTa[p.digitalMode] : p.digitalMode})`,
+            rupees(p.digital),
+          ],
+          due > (p.digital || 0) && [t("Due date", "கெடு தேதி"), dateText(p.dueDate, ta)],
+        ]}
+      />
+    </PaperModal>
+  );
+}
+
 // A payment that waits on this phone already has its number, so its receipt can be printed.
 function unsentReceipts(event) {
   const { p } = event,
@@ -342,8 +414,9 @@ export function SavedPanel({ saved, data, queue, t, ta, act, onClose }) {
     const timer = setTimeout(() => box.current?.querySelector(".print-now")?.focus({ preventScroll: true }), 50);
     return () => clearTimeout(timer);
   }, [saved]);
+  const slip = !bill && event && event.state !== "rejected" && ["sale", "jcb"].includes(event.type);
   const button = (id, label, modal, row) => (
-    <button key={id} className="button primary print-now" onClick={() => act(modal, { row, table: "receipts", auto: true })}>
+    <button key={id} className={"button print-now " + (slip && id !== "slip" ? "secondary" : "primary")} onClick={() => act(modal, { row, table: "receipts", auto: true })}>
       <Printer size={24} />
       {label}
     </button>
@@ -358,6 +431,7 @@ export function SavedPanel({ saved, data, queue, t, ta, act, onClose }) {
         </button>
       </p>
       {bill && button("bill", t("Print", "அச்சிடு"), "print", bill)}
+      {slip && button("slip", t("Print provisional slip", "தற்காலிக சீட்டை அச்சிடு"), "slip", event)}
       {receipts.map((r) =>
         button(
           r.id,

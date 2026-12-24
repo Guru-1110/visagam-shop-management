@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { businessDay, roles, waitingAmount } from "../functions/ledger.js";
 import { deliveryFor, waitingFor } from "./bills.js";
-import { optionsTa } from "./forms.js";
+import { itemText, optionsTa } from "./forms.js";
 import { say } from "./messages.js";
 import { deviceName, personName } from "./names.js";
 import { submit } from "./store.js";
@@ -48,7 +48,7 @@ export function Approval({ row, data, actor, t, ta, act, onSaved, onClose }) {
       <a href={"tel:" + customer.phone}>{customer.phone}</a>,
     ],
     [t("Delivery site", "கட்டுமான இடம்"), bill.site],
-    [t("Material", "பொருள்"), `${bill.material} · ${bill.quantity / 1000} ${ta ? optionsTa[bill.unit] || bill.unit : bill.unit}`],
+    [t("Material", "பொருள்"), (bill.items || [bill]).map((x) => <div key={x.load}>{itemText(x, ta)}</div>)],
     [t("Bill total", "பில் மொத்தம்"), rupees(w.total)],
     w.paid > 0 && [t("Cash received", "பெற்ற ரொக்கம்"), rupees(w.paid)],
     w.digital > 0 && [t("UPI or Bank received", "யூபிஐ / வங்கி மூலம் பெற்றது"), rupees(w.digital)],
@@ -77,7 +77,8 @@ export function Approval({ row, data, actor, t, ta, act, onSaved, onClose }) {
         </dl>
         {waiting && actor.role !== "owner" && (
           <p className="callout">
-            {t("This is not a bill yet. Do not deliver.", "இது இன்னும் பில் அல்ல. விநியோகிக்க வேண்டாம்.")}
+            {t("This is not a bill yet.", "இது இன்னும் பில் அல்ல.")}{" "}
+            {!bill.job && t("Do not deliver.", "விநியோகிக்க வேண்டாம்.")}
           </p>
         )}
         {waiting && actor.role === "owner" && (
@@ -97,7 +98,7 @@ export function Approval({ row, data, actor, t, ta, act, onSaved, onClose }) {
                 "Approving allows this bill only. The credit limit does not change.",
                 "இந்த பில்லுக்கு மட்டுமே அனுமதி. கடன் வரம்பு மாறாது.",
               )}
-              {w.digital > 0 &&
+              {w.digital > 0 && !bill.job &&
                 " " +
                   t(
                     "The UPI or bank money must still be verified before delivery.",

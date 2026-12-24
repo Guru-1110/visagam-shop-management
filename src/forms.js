@@ -1,5 +1,5 @@
 import { closedDifference, printSizes } from "../functions/ledger.js";
-import { billMoney, deliveryFor, unverified, waitingFor } from "./bills.js";
+import { billMoney, billsOf, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { deviceName, personName, withNames } from "./names.js";
 // Labels are shared by the forms, tables and receipt print view.
 export const labels = {
@@ -24,7 +24,7 @@ export const labels = {
   serial: ["Slip number", "ரசீது எண்"],
   amount: ["Amount (₹)", "தொகை (₹)"],
   mode: ["Payment method", "பணம் செலுத்தும் முறை"],
-  target: ["Apply to load", "லோடுக்கு வரவு"],
+  target: ["Apply to bill", "எந்த பில்லுக்கு வரவு"],
   bankRef: ["Bank reference", "வங்கி பரிவர்த்தனை எண்"],
   from: ["Cash held by", "பணம் வைத்திருப்பவர்"],
   ref: ["Reference", "குறிப்பு எண்"],
@@ -144,6 +144,18 @@ const billLabel = ["Bill", "பில்"],
 // Shown in the payment part of the bill, below the total.
 const pay = (field, show, label) => ({ ...field, show, pay: true, ...(label && { label }) });
 const byBank = (p) => Number(p.digital) > 0;
+// The payment part is the same for materials and for JCB work.
+const payment = [
+  pay(cash("paid", true)),
+  pay(cash("digital", true)),
+  pay(s("digitalMode", ["UPI", "Bank"]), byBank),
+  pay(txt("bankRef"), byBank, ["UPI or bank reference", "யூபிஐ / வங்கி எண்"]),
+  pay(s("book", "myBooks"), (p) => Number(p.paid) > 0 || byBank(p)),
+  pay(txt("phone"), (p, data) => p.payLater && billMoney(p, data).needsPhone, phoneLabel),
+  pay(dt("dueDate"), (p, data) => p.payLater && billMoney(p, data).unpaid > 0),
+];
+// Every item on a bill has these.
+export const itemFields = ["material", "unit", "quantity", "rate"];
 export const forms = {
   renameCustomer: [
     ["Edit customer name", "வாடிக்கையாளர் பெயரை மாற்று"],
@@ -168,13 +180,7 @@ export const forms = {
       cash("tax", true),
       s("reserve", "myCredit", true),
       txt("invoiceDoc", true),
-      pay(cash("paid", true)),
-      pay(cash("digital", true)),
-      pay(s("digitalMode", ["UPI", "Bank"]), byBank),
-      pay(txt("bankRef"), byBank, ["UPI or bank reference", "யூபிஐ / வங்கி எண்"]),
-      pay(s("book", "myBooks"), (p) => Number(p.paid) > 0 || byBank(p)),
-      pay(txt("phone"), (p, data) => p.payLater && billMoney(p, data).needsPhone, phoneLabel),
-      pay(dt("dueDate"), (p, data) => p.payLater && billMoney(p, data).unpaid > 0),
+      ...payment,
     ],
   ],
   receipt: [
@@ -184,7 +190,7 @@ export const forms = {
       cash("amount"),
       s("mode", ["Cash", "UPI", "Bank"]),
       ...receiptFields,
-      s("target", "loads", true),
+      s("target", "customerBills", true),
       txt("bankRef", false, (p) => p.mode !== "Cash"),
     ],
   ],
@@ -383,8 +389,8 @@ export const forms = {
       s("method", ["Free", "Flat", "Per km", "Per hour"]),
       cash("travelRate", true, (p) => p.method !== "Free"),
       txt("bill", true),
-      dt("dueDate"),
       txt("invoiceDoc", true),
+      ...payment,
     ],
   ],
   vehicle: [
@@ -497,12 +503,23 @@ export const optionsTa = {
   unit: "யூனிட்",
   "cu ft": "கன அடி",
   bag: "மூட்டை",
+  hour: "மணி",
+  trip: "பயணம்",
   piece: "எண்ணிக்கை",
   Maintenance: "பராமரிப்பு",
   "Outside transport": "வெளி வாகனம்",
   "Outside driver": "வெளி ஓட்டுநர்",
   "Add new supplier": "புதிய வழங்குநரைச் சேர்",
 };
+// "Cement · 12 bag", for one item of a bill.
+export const itemText = (x, ta) =>
+  [
+    x.material,
+    x.quantity != null &&
+      (x.quantity / 1000).toLocaleString("en-IN", { maximumFractionDigits: 3 }) +
+        " " +
+        ((ta && optionsTa[x.unit]) || x.unit),
+  ].filter(Boolean).join(" · ");
 // Turns a saved entry back into form values, without the name that was not recognised.
 export function refill(type, p) {
   const values = {};
@@ -547,18 +564,19 @@ export function choices(source, data, a, p = {}, ta = false) {
   const customer = (x) => data.customers[x.customer]?.name || x.customer,
     amount = (v) => "₹" + (v / 100).toLocaleString("en-IN"),
     newest = (rows) => rows.sort((x, y) => y.day.localeCompare(x.day));
-  named.bills = () => {
-    const bills = new Map();
-    for (const l of newest(vals("loads").filter((x) => !x.cancelled))) {
-      const k = l.bill + "|" + l.customer,
-        b = bills.get(k) || { ...l, total: 0 };
-      bills.set(k, { ...b, total: b.total + l.total });
-    }
-    return [...bills.values()].map((b) => [
-      b.id,
-      [b.bill, customer(b), amount(b.total), b.day].join(" · "),
-    ]);
-  };
+  const bills = () => newest(billsOf(data).filter((b) => !b.cancelled));
+  named.bills = () =>
+    bills().map((b) => [b.id, [b.bill, customer(b), amount(b.total), b.day].join(" · ")]);
+  named.customerBills = () =>
+    bills()
+      .filter((b) => !p.customer || b.customer === p.customer)
+      .map((b) => [
+        b.id,
+        [
+          b.bill, customer(b), b.lines.map((l) => l.material).join(", "), b.site,
+          (ta ? "நிலுவை " : "Balance ") + amount(b.due),
+        ].join(" · "),
+      ]);
   const receipts = (rows, value, note = (r) => r.day) =>
     newest(rows).map((r) => [
       r.id,
@@ -576,7 +594,7 @@ export function choices(source, data, a, p = {}, ta = false) {
   named.keptMoney = () =>
     receipts(vals("receipts").filter((x) => x.held && !x.reversed && x.available > 0), "available");
   named.unverifiedBills = () =>
-    newest(vals("loads").filter((x) => deliveryFor(data, x) !== "clear")).map((l) => [
+    bills().filter((x) => deliveryFor(data, x) !== "clear").map((l) => [
       l.id,
       [l.bill, customer(l), amount(l.due), l.day].join(" · "),
     ]);

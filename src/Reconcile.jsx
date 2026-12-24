@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { ClipboardCheck, Download, FileUp } from "lucide-react";
 import { businessDay, signedOff } from "../functions/ledger.js";
-import { closingDay } from "./bills.js";
+import { billsOf, closingDay } from "./bills.js";
 import { Modal, rupees } from "./Entry.jsx";
+import { itemText } from "./forms.js";
 import { submit } from "./store.js";
 import { deviceName } from "./names.js";
 export function Reconcile({ data, actor, t, ta, queue }) {
@@ -88,11 +89,9 @@ export function Reconcile({ data, actor, t, ta, queue }) {
     </section>
   );
 }
-export function Statement({ row, data, t, onClose }) {
+export function Statement({ row, data, t, ta, onClose }) {
   const customer = row.id;
-  const loads = Object.values(data.loads).filter(
-    (x) => x.customer === customer,
-  );
+  const bills = billsOf(data).filter((x) => x.customer === customer);
   const payments = Object.values(data.receipts).filter(
     (x) => x.customer === customer,
   );
@@ -108,11 +107,17 @@ export function Statement({ row, data, t, onClose }) {
           alt="Visagam Building Materials"
         />
         <h2>{data.customers[customer]?.name || customer}</h2>
-        {loads.map((l) => (
+        {bills.map((l) => (
           <div className="print-line" key={l.id}>
             <span>
-              {l.bill} · {l.material}
+              {l.bill} · {l.day}
               {l.cancelled && " · " + t("Cancelled", "ரத்து")}
+              {l.lines.map((x) => (
+                <React.Fragment key={x.id}>
+                  <br />
+                  {itemText(x, ta)}
+                </React.Fragment>
+              ))}
               <br />
               {l.site} · {t("Due by", "கெடு")} {l.dueDate}
             </span>
@@ -134,7 +139,7 @@ export function Statement({ row, data, t, onClose }) {
         ))}
         <div className="bill-total">
           {t("Balance due", "மொத்த நிலுவை")}
-          <b>{rupees(loads.reduce((n, l) => n + l.due, 0))}</b>
+          <b>{rupees(bills.reduce((n, l) => n + l.due, 0))}</b>
         </div>
       </article>
       <div className="modal-foot">

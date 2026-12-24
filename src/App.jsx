@@ -62,16 +62,18 @@ import {
   showAs,
 } from "./store.js";
 import {
+  billOf,
+  billsOf,
+  billStatus,
   daysNotClosed,
-  deliveryFor,
   unverified,
   waitingBills,
 } from "./bills.js";
-import { choices, forms, optionsTa, refill } from "./forms.js";
+import { forms, optionsTa, refill } from "./forms.js";
 import { nameReasons, say } from "./messages.js";
 import { deviceName, personName, roleName, withNames } from "./names.js";
 import { Badge, Entry, Modal, rupees } from "./Entry.jsx";
-import { PrintBill, PrintReceipt, SavedPanel } from "./Paper.jsx";
+import { PrintBill, PrintReceipt, PrintSlip, SavedPanel } from "./Paper.jsx";
 import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
 import { Approval, UnverifiedList } from "./Approval.jsx";
 import "./style.css";
@@ -302,6 +304,7 @@ function Dashboard({ data, ta, t, go, act, actor }) {
           <ol>
             <li>{t("Open New bill. Enter Demo Kumar and a delivery site.", "புதிய பில்லில் பெயர் மற்றும் இடத்தை உள்ளிடவும்.")}</li>
             <li>{t("Choose Cement and enter 2 bags. Check the total of ₹780.", "சிமெண்ட் 2 மூட்டை தேர்வு செய்து ₹780 சரிபார்க்கவும்.")}</li>
+            <li>{t("Select Add item to put Red bricks on the same bill. Both items get one bill number.", "அதே பில்லில் செங்கல் சேர்க்க, “பொருள் சேர்” என்பதைத் தேர்ந்தெடுக்கவும். இரண்டுக்கும் ஒரே பில் எண்.")}</li>
             <li>{t("Choose Paid in full · Cash, then Save entry. Open the bill below to print it.", "முழு ரொக்கப் பணம் தேர்வு செய்து சேமிக்கவும். கீழே பில்லைத் திறந்து அச்சிடவும்.")}</li>
             <li>{t("Choose Cashier above and save another bill with Pay later. Then choose Owner to approve it.", "மேலே காசாளரைத் தேர்ந்தெடுத்து, “பிறகு செலுத்துவார்” மூலம் இன்னொரு பில்லைச் சேமிக்கவும். பிறகு உரிமையாளராக அதை ஏற்கவும்.")}</li>
           </ol>
@@ -390,8 +393,7 @@ function Dashboard({ data, ta, t, go, act, actor }) {
         </div>
         <Register
           table="loads"
-          rows={loads
-            .slice()
+          rows={billsOf(data)
             .reverse()
             .sort((a, b) => b.day.localeCompare(a.day))
             .slice(0, 5)}
@@ -482,33 +484,27 @@ function columns(table, data, ta) {
     entry = (type) => forms[type]?.[0][ta ? 1 : 0] || type;
   const fields = {
     loads: [
-      ["Bill / load", "பில் / லோடு", (r) => r.bill + " · " + r.id],
+      [
+        "Bill / load",
+        "பில் / லோடு",
+        (r) =>
+          r.bill +
+          " · " +
+          (r.lines.length > 1 ? r.lines.length + (ta ? " பொருட்கள்" : " items") : r.id),
+      ],
       [
         "Customer",
         "வாடிக்கையாளர்",
         (r) => data.customers[r.customer]?.name || r.customer,
       ],
-      ["Material", "பொருள்", (r) => r.material],
+      ["Material", "பொருள்", (r) => r.lines.map((x) => <div key={x.id}>{x.material}</div>)],
       ["Amount", "தொகை", (r) => M(r.total)],
       ["Balance", "நிலுவை", (r) => M(r.due)],
       [
         "Status",
         "நிலை",
         (r) => (
-          <Badge
-            ta={ta}
-            value={
-              r.cancelled
-                ? "Cancelled"
-                : deliveryFor(data, r) !== "clear"
-                  ? "Not verified"
-                : r.due === 0
-                  ? "Paid"
-                  : r.due < r.total
-                    ? "Partial"
-                    : "Due"
-            }
-          />
+          <Badge ta={ta} value={billStatus(data, r)} />
         ),
       ],
     ],
@@ -611,9 +607,9 @@ function columns(table, data, ta) {
           (data.stock[r.material]?.unit || ""),
       ],
       [
-        "Load due",
-        "லோடு நிலுவை",
-        (r) => (r.load ? M(data.loads[r.load]?.due) : "—"),
+        "Bill due",
+        "பில் நிலுவை",
+        (r) => (data.loads[r.load] ? M(billOf(data, data.loads[r.load]).due) : "—"),
       ],
       ["Status", "நிலை", (r) => <Badge value={r.status} ta={ta} />],
     ],
@@ -781,12 +777,13 @@ function columns(table, data, ta) {
     ])
   );
 }
-// The "Cancel bill" list has one line per bill, held by the first of its loads.
-const firstLoad = (data, row) =>
-  choices("bills", data, {}).find(([id]) => {
-    const l = data.loads[id];
-    return l.bill === row.bill && l.customer === row.customer;
-  })?.[0];
+// Everything in a row that a search can find, with the items of a bill.
+const texts = (value) =>
+  Array.isArray(value)
+    ? value.flatMap(texts)
+    : value && typeof value === "object" && value.material
+      ? Object.values(value)
+      : [value];
 function idleDays(data, vehicle) {
   let idle = 0;
   for (let n = 0; n < 30; n++) {
@@ -1221,7 +1218,13 @@ export default function App() {
     T(name);
   };
   const values =
-    table === "queue" ? queue : table === "unverified" ? toVerify : Object.values(data[table] || {});
+    table === "queue"
+      ? queue
+      : table === "unverified"
+        ? toVerify
+        : table === "loads"
+          ? billsOf(data)
+          : Object.values(data[table] || {});
   const filtered = values
     .slice()
     .reverse()
@@ -1231,7 +1234,7 @@ export default function App() {
         (data.customers[row.customer]?.name || "")
           .toLowerCase()
           .includes(q.toLowerCase()) ||
-        Object.values(row).some((v) =>
+        Object.values(row).flatMap(texts).some((v) =>
           withNames(data, v, ta).toLowerCase().includes(q.toLowerCase()),
         ),
     );
@@ -1575,7 +1578,9 @@ export default function App() {
             onClose={() => A(null)}
           />
         ) : modal.id === "statement" ? (
-          <Statement row={modal.row} data={data} t={t} onClose={() => A(null)} />
+          <Statement row={modal.row} {...{ data, t, ta }} onClose={() => A(null)} />
+        ) : modal.id === "slip" ? (
+          <PrintSlip event={modal.row} {...{ data, queue, ta, auto: modal.auto }} onClose={() => A(null)} />
         ) : modal.id === "import" ? (
           <OpeningImport t={t} onClose={() => A(null)} />
         ) : modal.id === "approval" ? (
@@ -1599,7 +1604,7 @@ export default function App() {
             ta={ta}
             onCancelBill={
               actor.role === "owner"
-                ? () => act("cancelBill", { initial: { ref: firstLoad(data, modal.row) } })
+                ? () => act("cancelBill", { initial: { ref: billOf(data, modal.row).id } })
                 : null
             }
             onClose={() => A(null)}
@@ -1650,6 +1655,13 @@ export default function App() {
                 {t("Download document", "ஆவணம் பதிவிறக்கு")}
               </button>
             )}
+            {modal.table === "queue" &&
+              ["sale", "jcb"].includes(modal.row.type) &&
+              modal.row.state !== "rejected" && (
+                <button className="button primary" onClick={() => act("slip", { row: modal.row })}>
+                  {t("Print provisional slip", "தற்காலிக சீட்டை அச்சிடு")}
+                </button>
+              )}
             {modal.table === "queue" && (
               <button
                 className="button secondary"
@@ -1694,7 +1706,8 @@ export default function App() {
             onSaved={(r) => {
               const text =
                 (r.bill ? t("Bill ", "பில் ") + r.bill + " · " : "") + (r.status === "waiting"
-                  ? t("Waiting for owner approval. Do not deliver yet.", "உரிமையாளர் ஒப்புதலுக்குக் காத்திருக்கிறது. இன்னும் விநியோகிக்க வேண்டாம்.")
+                  ? t("Waiting for owner approval.", "உரிமையாளர் ஒப்புதலுக்குக் காத்திருக்கிறது.") +
+                    (modal.id === "sale" ? " " + t("Do not deliver yet.", "இன்னும் விநியோகிக்க வேண்டாம்.") : "")
                   : r.status === "review"
                   ? say(r.reason, ta)
                   : r.receiptNumber
@@ -1707,7 +1720,7 @@ export default function App() {
                     : r.status === "queued"
                       ? t("Saved on this device", "சாதனத்தில் சேமிக்கப்பட்டது")
                       : t("Entry posted", "பதிவு சேமிக்கப்பட்டது"));
-              if (["sale", "receipt"].includes(modal.id)) V({ ...r, text });
+              if (["sale", "jcb", "receipt"].includes(modal.id)) V({ ...r, text });
               else S(text);
             }}
           />

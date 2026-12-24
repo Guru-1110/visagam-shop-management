@@ -11,7 +11,7 @@ export const practiceActors = {
   driver: { shop: "practice", uid: "Kumar", device: "Tractor phone", role: "driver" },
 };
 // Raise this when the sample changes, so a saved demo is made again.
-export const sampleVersion = 2;
+export const sampleVersion = 3;
 const practiceActor = practiceActors.owner,
   names = { Owner: "Arun", Devi: "Devi", Kumar: "Kumar" };
 export async function practiceData() {
@@ -227,6 +227,23 @@ export async function practiceData() {
     digitalMode: "UPI",
     bankRef: "UPI-SAMPLE-1",
     digitalSerial: 2,
+  });
+  // Three items on one bill, partly paid.
+  await bill({
+    customer: "A. Selvaraj",
+    newCustomer: false,
+    site: "Lake Road",
+    bill: "VB-1059",
+    material: undefined, unit: undefined, rate: undefined,
+    items: [
+      { load: "L-2503", material: "Cement", unit: "bag", quantity: 30000, rate: 39000 },
+      { load: "L-2504", material: "Red bricks", unit: "piece", quantity: 1000000, rate: 850 },
+      { load: "L-2505", material: "M-Sand", unit: "unit", quantity: 2000, rate: 138000 },
+    ],
+    delivery: 50000,
+    paid: 1000000,
+    serial: 3,
+    payLater: true,
   });
   return s;
 }

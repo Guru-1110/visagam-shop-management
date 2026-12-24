@@ -1,8 +1,10 @@
 import {
   businessDay,
   emptyData,
+  billItems,
   memoryStore,
   post,
+  saleTotal,
   viewFor,
 } from "../functions/ledger.js";
 import { practiceData, practiceActors, sampleVersion } from "./practice.js";
@@ -161,6 +163,7 @@ function closeLedger() {
 // Shows the sample ledger as the server would send it to the chosen person.
 const practiceView = async (value) => ({
   ...value,
+  queue: value.queue.filter((x) => x.uid === session.uid),
   data: await viewFor(memoryStore(value.data), session),
 });
 // Each tab can be a different person. They all share the same sample ledger.
@@ -198,6 +201,7 @@ export async function init() {
     session = practiceActors[sessionStorage.getItem(roleKey)] || practiceActors.owner;
     await refreshPractice();
     listener();
+    void sync();
     // A phone can keep the page open overnight.
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) void refreshPractice();
@@ -257,12 +261,7 @@ export function nextReceipt(value, book) {
     if (p.book === book) last = Math.max(last, p.serial || 0, p.digitalSerial || 0);
   return last < b.end ? last + 1 : null;
 }
-const unpaidOn = (p) =>
-  Math.round((p.rate * p.quantity) / 1000) +
-  (p.tax || 0) +
-  (p.delivery || 0) -
-  (p.paid || 0) -
-  (p.digital || 0);
+const unpaidOn = (p) => saleTotal(p) - (p.paid || 0) - (p.digital || 0);
 function localCheck(data, queue, e) {
   if (e.type === "sale" && e.offline) {
     const p = e.p,
@@ -328,7 +327,7 @@ function localCheck(data, queue, e) {
         throw Error("Check the assigned receipt book and unused slip number");
 }
 const takesMoney = (type, p) =>
-  type === "receipt" || (type === "sale" && (p.paid > 0 || p.digital > 0));
+  type === "receipt" || (["sale", "jcb"].includes(type) && (p.paid > 0 || p.digital > 0));
 // Returns when the entry is saved. With wait, it first gives the server a moment to post it.
 export async function submit(type, p, day = businessDay(), attachment = null, wait = true) {
   if (!session || !cache) throw Error("Open an authorised workspace first");
@@ -344,7 +343,8 @@ export async function submit(type, p, day = businessDay(), attachment = null, wa
     p,
     // Tells the server which app made the entry. Entries saved by older apps have no format.
     // 2: names were chosen from lists. 3: the bill form asks for payment or "Pay later".
-    format: 3,
+    // 4: the JCB form asks for it too, and a bill can have several items.
+    format: 4,
     day,
     shop: a.shop,
     uid: a.uid,
@@ -382,7 +382,7 @@ export async function submit(type, p, day = businessDay(), attachment = null, wa
       value.queue.some((x) => x.state === "rejected")
     )
       throw Error("Resolve rejected device entries before signing off");
-    if (!live) {
+    if (!live && !offline) {
       result = await post(memoryStore(value.data), event, a);
       value.updated = Date.now();
       await save(value);
@@ -400,11 +400,32 @@ export async function submit(type, p, day = businessDay(), attachment = null, wa
     if (item?.state === "rejected") throw Error(item.error);
     result = after.data.events[id] || (!item ? { status: "posted" } : null);
   }
-  const bill = type === "sale" && cache?.actor.uid === a.uid ? cache.data.loads[p.load]?.bill : null;
-  return { ...(result || { status: "queued" }), id, load: p.load, receiptNumber: issued?.join(", "), bill };
+  const load = billItems(p)[0].load,
+    made = ["sale", "jcb"].includes(type) && cache?.actor.uid === a.uid,
+    bill = made ? cache.data.loads[load]?.bill : null;
+  return { ...(result || { status: "queued" }), id, load, receiptNumber: issued?.join(", "), bill };
 }
+// Practice has no server. Entries made with no signal wait, and post when the signal is back.
+const sendPractice = () =>
+  lock(key(session), async () => {
+    const value = await io(key(session)),
+      waiting = value?.queue.filter((x) => x.state !== "rejected") || [];
+    for (const event of waiting) {
+      const data = structuredClone(value.data),
+        actor = Object.values(practiceActors).find((x) => x.uid === event.uid);
+      try {
+        await post(memoryStore(data), event, actor);
+        value.data = data;
+        value.queue = value.queue.filter((x) => x !== event);
+      } catch (e) {
+        Object.assign(event, { state: "rejected", error: e.message });
+      }
+    }
+    if (waiting.length) await save({ ...value, updated: Date.now() });
+  });
 export async function sync() {
-  if (!live || !session || !navigator.onLine) return;
+  if (!session || !navigator.onLine) return;
+  if (!live) return sendPractice();
   const a = { ...session },
     k = key(a);
   const { call, ready } = await firebaseClient();
