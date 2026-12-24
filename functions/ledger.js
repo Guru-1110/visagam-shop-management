@@ -94,6 +94,12 @@ export function memoryStore(data) {
     all: async (t) => Object.values(data[t]),
   };
 }
+// A cashier sees only what they typed. The day's cash would tell them what the count should be.
+export function hideExpected(row) {
+  if (row.status === "final") return;
+  for (const field of ["cash", "expected", "variance"]) delete row[field];
+  if (row.physical != null) row.counted = row.physical;
+}
 // What each role may see. The server sends only this, and the demo shows the same.
 export async function viewFor(db, { role, uid, device }) {
   const data = emptyData();
@@ -155,11 +161,7 @@ export async function viewFor(db, { role, uid, device }) {
           row.hasPhone = !!row.phone;
           delete row.phone;
         }
-        // Only what they typed. The day's cash would tell a cashier what the count should be.
-        if (t === "days" && role === "cashier" && row.status !== "final") {
-          delete row.cash;
-          if (row.physical != null) row.counted = row.physical;
-        }
+        if (t === "days" && role === "cashier") hideExpected(row);
         if (t === "events") {
           delete row.fingerprint;
           if (row.p) delete row.p.phone;
@@ -870,6 +872,8 @@ export async function post(db, e, actor, now = Date.now()) {
         phone = phoneNumber(p.phone),
         dueDate = date(p.dueDate);
       let approval, reservation;
+      if (credit && e.format >= 3 && !c.phone && !phone)
+        return refuse("A phone number is needed to buy on credit");
       if (credit && p.reserve) {
         reservation = await need(db, "reservations", p.reserve);
         assert(
@@ -882,8 +886,6 @@ export async function post(db, e, actor, now = Date.now()) {
       } else if (credit) {
         assert(!e.offline || p.payLater, "Offline credit requires a reservation");
         assert(!(e.format >= 3) || p.payLater, "Enter the payment or choose Pay later");
-        if (e.format >= 3 && !c.phone && !phone)
-          return refuse("A phone number is needed to buy on credit");
         if (!creditAllowed(await customerAvailable(db, c, day), credit)) {
           assert(p.payLater, "Credit requires owner approval");
           if (actor.role === "owner" && p.approve === true)
@@ -1733,6 +1735,10 @@ export async function post(db, e, actor, now = Date.now()) {
         ["warn", "hold"].includes(await deliveryOf(db, l, day)),
         "This bill has no unverified payment",
       );
+      const c = await account(db, l.customer),
+        phone = c.phone || phoneNumber(p.phone);
+      assert(phone, "A phone number is needed to buy on credit");
+      if (!c.phone) db.set("customers", c.id, { ...c, phone });
       db.set("loads", l.id, {
         ...l,
         dueDate,

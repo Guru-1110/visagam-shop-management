@@ -1,10 +1,12 @@
 import {
   businessDay,
+  emptyData,
   memoryStore,
   post,
   viewFor,
 } from "../functions/ledger.js";
-import { practiceData, practiceActors } from "./practice.js";
+import { practiceData, practiceActors, sampleVersion } from "./practice.js";
+import { deliveryFor } from "./bills.js";
 // The public demo never connects to a shop, whatever settings were present when it was built.
 export const sharedSite = import.meta.env.MODE !== "demo" && Boolean(import.meta.env.VITE_SUPABASE_URL || import.meta.env.VITE_FIREBASE_PROJECT_ID);
 export const live = sharedSite && location.hash !== "#practice";
@@ -143,7 +145,10 @@ async function openLedger(uid) {
   listener();
   const workspace = await io(key(actor));
   if (session !== actor) return;
-  cache = workspace?.revoked ? null : workspace;
+  // A ledger saved by an older app does not have the newer tables yet.
+  cache = workspace && !workspace.revoked
+    ? { ...workspace, data: { ...emptyData(), ...workspace.data } }
+    : null;
   if (cache) session = cache.actor;
   listener();
 }
@@ -166,13 +171,13 @@ export async function showAs(role) {
   cache = await practiceView(await io(key(session)));
   listener();
 }
-// Yesterday's sample data would refuse new bills until its day is closed, so replace it.
+// The sample data is dated from today, so yesterday's is replaced.
 // Returns true when the data was replaced.
 export function refreshPractice(again = false) {
   return lock(key(session), async () => {
     const value = await io(key(session)),
       started = Date.now();
-    if (!again && value?.started && businessDay(new Date(value.started)) === businessDay()) {
+    if (!again && value?.sample === sampleVersion && businessDay(new Date(value.started)) === businessDay()) {
       cache ||= await practiceView(value);
       return false;
     }
@@ -181,6 +186,7 @@ export function refreshPractice(again = false) {
       data: await practiceData(),
       queue: [],
       started,
+      sample: sampleVersion,
       updated: started,
     });
     return true;
@@ -246,20 +252,22 @@ export function nextReceipt(value, book) {
   const b = value?.data.books[book];
   if (!b) return null;
   let last = Math.max(b.start - 1, b.last, value.slipCounters?.[book] || 0);
-  for (const event of value.queue)
-    if (event.p.book === book && Number.isInteger(event.p.serial))
-      last = Math.max(last, event.p.serial);
+  for (const { p } of value.queue)
+    if (p.book === book) last = Math.max(last, p.serial || 0, p.digitalSerial || 0);
   return last < b.end ? last + 1 : null;
 }
+const unpaidOn = (p) =>
+  Math.round((p.rate * p.quantity) / 1000) +
+  (p.tax || 0) +
+  (p.delivery || 0) -
+  (p.paid || 0) -
+  (p.digital || 0);
 function localCheck(data, queue, e) {
   if (e.type === "sale" && e.offline) {
     const p = e.p,
-      amount =
-        Math.round((p.rate * p.quantity) / 1000) +
-        (p.tax || 0) +
-        (p.delivery || 0) -
-        (p.paid || 0);
-    if (amount > 0) {
+      amount = unpaidOn(p);
+    // Without reserved credit the bill waits here as a request, and is decided when it is sent.
+    if (amount > 0 && (p.reserve || !p.payLater)) {
       const r = data.reservations[p.reserve],
         prior = queue
           .filter(
@@ -268,15 +276,7 @@ function localCheck(data, queue, e) {
               x.p.reserve === p.reserve &&
               x.state !== "rejected",
           )
-          .reduce(
-            (s, x) =>
-              s +
-              Math.round((x.p.rate * x.p.quantity) / 1000) +
-              (x.p.tax || 0) +
-              (x.p.delivery || 0) -
-              (x.p.paid || 0),
-            0,
-          );
+          .reduce((s, x) => s + unpaidOn(x.p), 0);
       if (
         !r ||
         r.device !== e.device ||
@@ -287,6 +287,9 @@ function localCheck(data, queue, e) {
         throw Error("Insufficient offline credit allowance");
     }
   }
+  const load = e.type === "trip" && e.offline && data.loads[e.p.load];
+  if (load && deliveryFor(data, load) === "hold")
+    throw Error("Payment not verified. Do not deliver yet");
   if (e.type === "trip" && e.offline && e.p.route === "Godown → customer") {
     const r = data.stockHolds[e.p.reserve];
     const used = queue
@@ -306,25 +309,25 @@ function localCheck(data, queue, e) {
     )
       throw Error("Insufficient offline stock reservation");
   }
-  if (e.type === "receipt" || (e.type === "sale" && e.p.paid > 0)) {
-    const p = e.p,
-      b = data.books[p.book];
-    if (
-      !b ||
-      b.collector !== e.uid ||
-      p.serial < b.start ||
-      p.serial > b.end ||
-      b.used[p.serial] ||
-      queue.some(
-        (x) =>
-          x.p.book === p.book &&
-          x.p.serial === p.serial &&
-          x.state !== "rejected",
+  const p = e.p,
+    b = data.books[p.book],
+    slips = (x) => [x.p.serial, x.p.digitalSerial].filter(Boolean);
+  if (takesMoney(e.type, p))
+    for (const serial of slips(e))
+      if (
+        !b ||
+        b.collector !== e.uid ||
+        serial < b.start ||
+        serial > b.end ||
+        b.used[serial] ||
+        queue.some(
+          (x) => x.p.book === p.book && slips(x).includes(serial) && x.state !== "rejected",
+        )
       )
-    )
-      throw Error("Check the assigned receipt book and unused slip number");
-  }
+        throw Error("Check the assigned receipt book and unused slip number");
 }
+const takesMoney = (type, p) =>
+  type === "receipt" || (type === "sale" && (p.paid > 0 || p.digital > 0));
 export async function submit(type, p, day = businessDay(), attachment = null) {
   if (!session || !cache) throw Error("Open an authorised workspace first");
   if (!live && (await refreshPractice())) throw Error(freshSample);
@@ -337,8 +340,9 @@ export async function submit(type, p, day = businessDay(), attachment = null) {
     id,
     type,
     p,
-    // Tells the server that names were chosen from lists. Entries saved by older apps have no format.
-    format: 2,
+    // Tells the server which app made the entry. Entries saved by older apps have no format.
+    // 2: names were chosen from lists. 3: the bill form asks for payment or "Pay later".
+    format: 3,
     day,
     shop: a.shop,
     uid: a.uid,
@@ -351,18 +355,24 @@ export async function submit(type, p, day = businessDay(), attachment = null) {
   let issued;
   await lock(key(a), async () => {
     const value = await io(key(a));
-    if (type === "receipt" || (type === "sale" && p.paid > 0)) {
-      const book = value.data.books[p.book],
-        serial = nextReceipt(value, p.book);
-      if (!book || serial == null)
-        throw Error("Assign a receipt book with unused numbers first");
+    if (takesMoney(type, p)) {
+      const book = value.data.books[p.book];
+      if (!book) throw Error("Assign a receipt book with unused numbers first");
       if (book.issuingDevice && book.issuingDevice !== a.device)
         throw Error("Choose this device’s receipt book");
       if (live && offline && !book.issuingDevice)
         throw Error("Connect once to activate this receipt book");
-      event.p = { ...p, serial, automatic: true };
-      value.slipCounters = { ...value.slipCounters, [p.book]: serial };
-      issued = p.book + "-" + serial;
+      event.p = { ...p, automatic: true };
+      // Cash and bank money on one bill are two receipts, each with its own number.
+      const kinds = type === "receipt" ? ["serial"] : [p.paid && "serial", p.digital && "digitalSerial"];
+      issued = [];
+      for (const kind of kinds.filter(Boolean)) {
+        const serial = nextReceipt(value, p.book);
+        if (serial == null) throw Error("Assign a receipt book with unused numbers first");
+        event.p[kind] = serial;
+        value.slipCounters = { ...value.slipCounters, [p.book]: serial };
+        issued.push(p.book + "-" + serial);
+      }
     }
     localCheck(value.data, value.queue, event);
     if (
@@ -388,7 +398,7 @@ export async function submit(type, p, day = businessDay(), attachment = null) {
     result = after.data.events[id] || (!item ? { status: "posted" } : null);
   }
   const bill = type === "sale" && cache?.actor.uid === a.uid ? cache.data.loads[p.load]?.bill : null;
-  return { ...(result || { status: "queued", id }), receiptNumber: issued, bill };
+  return { ...(result || { status: "queued", id }), receiptNumber: issued?.join(", "), bill };
 }
 export async function sync() {
   if (!live || !session || !navigator.onLine) return;

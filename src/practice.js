@@ -10,6 +10,8 @@ export const practiceActors = {
   cashier: { shop: "practice", uid: "Devi", device: "Billing desk", role: "cashier" },
   driver: { shop: "practice", uid: "Kumar", device: "Tractor phone", role: "driver" },
 };
+// Raise this when the sample changes, so a saved demo is made again.
+export const sampleVersion = 2;
 const practiceActor = practiceActors.owner,
   names = { Owner: "Arun", Devi: "Devi", Kumar: "Kumar" };
 export async function practiceData() {
@@ -21,9 +23,9 @@ export async function practiceData() {
     db.set("members", uid, { role, active: true, name: names[uid] });
     db.set("devices", device, { uid, active: true, expected: true });
   }
-  db.set("settings", "shop", { scope: "Pilot", stage: "2" });
+  db.set("settings", "shop", { scope: "Pilot", stage: "2", newLimit: 0, payDays: 7 });
   let seq = 0;
-  const emit = async (type, p, day = today, actor = practiceActor) => {
+  const emit = async (type, p, day = today, actor = practiceActor, format) => {
     const id = "sample-" + String(++seq).padStart(3, "0");
     const at = Math.min(now, Date.parse(day + "T10:00:00+05:30") + seq * 60000);
     await post(
@@ -32,6 +34,7 @@ export async function practiceData() {
         id,
         day,
         type,
+        format,
         uid: actor.uid,
         shop: actor.shop,
         device: actor.device,
@@ -193,5 +196,35 @@ export async function practiceData() {
       await emit("close", { reason: "Training day reconciled" }, day);
     }
   }
+  // One bill to approve and one UPI payment to verify, for the owner to try.
+  const cement = {
+    newCustomer: true,
+    material: "Cement",
+    unit: "bag",
+    rate: 39000,
+    book: "BD",
+    dueDate: businessDay(new Date(now + 7 * 86400000)),
+  };
+  const bill = (p) => emit("sale", { ...cement, ...p }, today, practiceActors.cashier, 3);
+  await bill({
+    customer: "Ganesan Stores",
+    phone: "9000000001",
+    site: "Market Street",
+    quantity: 40000,
+    load: "L-2501",
+    paid: 500000,
+    serial: 1,
+    payLater: true,
+  });
+  await bill({
+    customer: "Valli Homes",
+    site: "North Street",
+    quantity: 10000,
+    load: "L-2502",
+    digital: 390000,
+    digitalMode: "UPI",
+    bankRef: "UPI-SAMPLE-1",
+    digitalSerial: 2,
+  });
   return s;
 }

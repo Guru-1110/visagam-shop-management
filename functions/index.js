@@ -4,7 +4,7 @@ import { getStorage } from "firebase-admin/storage";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { defineSecret, defineString } from "firebase-functions/params";
-import { allTables, emptyData, post, name, businessDay } from "./ledger.js";
+import { allTables, emptyData, hideExpected, post, name, businessDay } from "./ledger.js";
 import { createHash } from "node:crypto";
 initializeApp();
 const db = getFirestore(),
@@ -157,15 +157,11 @@ export const workspace = onCall(opts, async (req) => {
         const row = doc.data();
         if (t === "funds" && doc.id === "drawer" && actor.role === "cashier")
           continue;
-        if (
-          t === "days" &&
-          actor.role === "cashier" &&
-          row.status !== "final"
-        ) {
-          delete row.expected;
-          delete row.variance;
+        if (t === "days" && actor.role === "cashier") hideExpected(row);
+        if (t === "customers" && actor.role !== "owner") {
+          row.hasPhone = !!row.phone;
+          delete row.phone;
         }
-        if (t === "customers" && actor.role !== "owner") delete row.phone;
         data[t][doc.id] = { ...row, id: doc.id };
       }
     }),

@@ -170,3 +170,23 @@ test("cancelling and reversing work through the server, for the owner only", asy
   assert.equal(shop.table("loads").L2.due, 200000);
   assert.equal(shop.table("funds").drawer.balance, 0);
 });
+test("a cashier's credit bill waits on the server until the owner approves it", async (t) => {
+  const { shop, owner, cashier, driver, run } = await yard(t);
+  await run("book", { book: "A", collector: cashier.uid, start: 1, end: 9 });
+  const asked = await shop.post(cashier, "sale", {
+    load: "L1", customer: "New person", newCustomer: true, site: "Site", material: "Sand", unit: "unit",
+    quantity: 5000, rate: 100000, dueDate: "2026-12-31", paid: 100000, book: "A", serial: 1,
+    payLater: true, phone: "9876500001",
+  }, { format: 3 });
+  assert.deepEqual([asked.status, asked.body.status], [200, "waiting"]);
+  assert.equal(shop.table("funds").drawer.balance, 100000);
+  const seen = await shop.view(cashier);
+  assert.equal(seen.approvals[asked.id].status, "waiting");
+  assert(!JSON.stringify(seen).includes("9876500001"));
+  assert.deepEqual((await shop.view(driver)).approvals, {});
+  const yes = { ref: asked.id, amount: 400000, dueDate: "2026-12-31" };
+  assert.equal((await shop.post(cashier, "approveBill", yes, { format: 3 })).status, 422);
+  assert.equal((await shop.post(owner, "approveBill", yes, { format: 3 })).body.status, "posted");
+  assert.deepEqual([shop.table("loads").L1.due, shop.table("loads").L1.approval.by], [400000, owner.uid]);
+  assert.equal((await shop.view(cashier)).approvals[asked.id].bill, shop.table("loads").L1.bill);
+});

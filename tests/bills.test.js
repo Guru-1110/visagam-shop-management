@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as ledger from "../functions/ledger.js";
+import { say } from "../src/messages.js";
 const { collectedOn, emptyData, memoryStore, post, salesOn, viewFor } = ledger;
 
 const start = Date.parse("2026-12-07T05:30:00Z"),
@@ -258,7 +259,9 @@ test("the owner can approve unverified money as credit; a cashier or deputy cann
   const b = await s.bill(5, { digital: 500000 });
   for (const actor of [s.who.cashier, s.who.deputy])
     await assert.rejects(s.run("allowDelivery", { ref: b.load, dueDate: week }, actor), /role/);
-  const ok = await s.run("allowDelivery", { ref: b.load, dueDate: week });
+  await assert.rejects(s.run("allowDelivery", { ref: b.load, dueDate: week }), /phone/i, "this is credit too");
+  const ok = await s.run("allowDelivery", { ref: b.load, dueDate: week, phone: "9876500001" });
+  assert.equal(s.data.customers["New person"].phone, "9876500001");
   const { by, amount, dueDate, event } = s.data.loads[b.load].release;
   assert.deepEqual([by, amount, dueDate, event], ["owner", 500000, week, ok.id]);
   assert.equal(s.data.customers["New person"].limit, 0);
@@ -447,6 +450,30 @@ test("a credit request made with no signal is decided when it arrives", async ()
   assert.equal(owner.status, "posted");
   const noPhone = await s.bill(9, { customer: "Fourth", payLater: true }, s.who.cashier, offline);
   assert.equal(noPhone.status, "review", "kept for the owner, not lost");
+});
+test("reserved credit also needs a phone number, and nothing is lost without one", async () => {
+  const s = await shop();
+  await s.bill(1, { paid: 100000 });
+  await s.run("customer", { customer: "New person", limit: 500000 });
+  const r = await s.run("reserveCredit", { customer: "New person", forDevice: "cashier-phone", amount: 300000 });
+  const p = { newCustomer: false, reserve: r.id, payLater: true };
+  const none = await s.bill(1, p, s.who.cashier, { event: { offline: true } });
+  assert.deepEqual([none.status, s.data.reservations[r.id].remaining], ["review", 300000]);
+  const ok = await s.bill(1, { ...p, phone: "9876500001" }, s.who.cashier, { event: { offline: true } });
+  assert.deepEqual([ok.status, s.data.reservations[r.id].remaining], ["posted", 200000]);
+});
+test("every new message has Tamil", () => {
+  for (const message of [
+    "Payment not verified. Do not deliver yet", "Enter the payment or choose Pay later",
+    "A phone number is needed to buy on credit", "Enter the UPI or bank reference",
+    "Payment exceeds bill", "Bank reference already used", "Invalid receipt phone",
+    "Credit requires owner approval", "Owner must explain overdue credit",
+    "Approve or refuse the waiting bill first", "This bill was already decided",
+    "The unpaid amount has changed. Check the bill again", "This bill has no unverified payment",
+    "This money is not kept apart", "Days to pay must be 0 to 365", "Close the earlier day first",
+    "This action requires a connection",
+  ])
+    assert.match(say(message, true), /[\u0B80-\u0BFF]/, message);
 });
 test("the offline credit rules are unchanged", async () => {
   const s = await shop();
