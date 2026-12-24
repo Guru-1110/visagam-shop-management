@@ -1,15 +1,19 @@
 import {
   businessDay,
-  emptyData,
   memoryStore,
   post,
+  viewFor,
 } from "../functions/ledger.js";
-import { practiceData, practiceActor } from "./practice.js";
-export const sharedSite = Boolean(import.meta.env.VITE_SUPABASE_URL || import.meta.env.VITE_FIREBASE_PROJECT_ID);
+import { practiceData, practiceActors } from "./practice.js";
+// The public demo never connects to a shop, whatever settings were present when it was built.
+export const sharedSite = import.meta.env.MODE !== "demo" && Boolean(import.meta.env.VITE_SUPABASE_URL || import.meta.env.VITE_FIREBASE_PROJECT_ID);
 export const live = sharedSite && location.hash !== "#practice";
 export const freeShared = live && Boolean(import.meta.env.VITE_SUPABASE_URL);
 
+// The free service has no SMS, so practice does not show it either.
+export const hasSms = live && !freeShared;
 const shop = import.meta.env.VITE_SHOP_ID || "visagam";
+export const freshSample = "Fresh sample data is ready. Earlier demo entries were cleared.";
 let database,
   cloud,
   session,
@@ -42,7 +46,9 @@ async function io(key, value) {
     tx.onerror = () => reject(tx.error);
   });
 }
+// Practice has one sample ledger, shared by the owner, the cashier and the driver.
 const key = (a) =>
+  !live ? "practice|Owner|Counter" :
   (freeShared ? import.meta.env.VITE_SUPABASE_URL + "|" : "") +
   [a.shop, a.uid, a.device].join("|");
 let serial = Promise.resolve();
@@ -59,7 +65,8 @@ const channel =
 if (channel)
   channel.onmessage = async (e) => {
     if (session && e.data === key(session)) {
-      cache = await io(e.data);
+      const value = await io(e.data);
+      cache = live ? value : await practiceView(value);
       listener();
     }
   };
@@ -80,6 +87,7 @@ export function deviceFor(uid) {
   return device;
 }
 export async function firebaseClient() {
+  if (!sharedSite) throw Error("The demo has no server");
   if (!cloud) {
     cloud = (async () => {
       if (freeShared) return (await import("./freeClient.js")).freeClient();
@@ -120,8 +128,9 @@ export async function firebaseClient() {
 async function save(value) {
   const k = key(value.actor);
   await io(k, value);
+  const shown = live ? value : await practiceView(value);
   if (session && key(session) === k) {
-    cache = value.revoked ? null : value;
+    cache = value.revoked ? null : shown;
     listener();
   }
   channel?.postMessage(k);
@@ -144,22 +153,49 @@ function closeLedger() {
   lastError = "";
   listener();
 }
+// Shows the sample ledger as the server would send it to the chosen person.
+const practiceView = async (value) => ({
+  ...value,
+  data: await viewFor(memoryStore(value.data), session),
+});
+// Each tab can be a different person. They all share the same sample ledger.
+const roleKey = "visagam-practice-role";
+export async function showAs(role) {
+  sessionStorage.setItem(roleKey, role);
+  session = practiceActors[role];
+  cache = await practiceView(await io(key(session)));
+  listener();
+}
+// Yesterday's sample data would refuse new bills until its day is closed, so replace it.
+// Returns true when the data was replaced.
+export function refreshPractice(again = false) {
+  return lock(key(session), async () => {
+    const value = await io(key(session)),
+      started = Date.now();
+    if (!again && value?.started && businessDay(new Date(value.started)) === businessDay()) {
+      cache ||= await practiceView(value);
+      return false;
+    }
+    await save({
+      actor: practiceActors.owner,
+      data: await practiceData(),
+      queue: [],
+      started,
+      updated: started,
+    });
+    return true;
+  });
+}
+export const practiceEvidence = async (id) => (await io(key(session))).data.evidence[id];
 export async function init() {
   if (!live) {
-    session = practiceActor;
-    await lock(key(session), async () => {
-      cache = await io(key(session));
-      if (!cache) {
-        cache = {
-          actor: session,
-          data: await practiceData(),
-          queue: [],
-          updated: Date.now(),
-        };
-        await save(cache);
-      }
-    });
+    session = practiceActors[sessionStorage.getItem(roleKey)] || practiceActors.owner;
+    await refreshPractice();
     listener();
+    // A phone can keep the page open overnight.
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void refreshPractice();
+    });
     return;
   }
   // Ask the browser not to clear entries that are still waiting to be sent.
@@ -291,6 +327,7 @@ function localCheck(data, queue, e) {
 }
 export async function submit(type, p, day = businessDay(), attachment = null) {
   if (!session || !cache) throw Error("Open an authorised workspace first");
+  if (!live && (await refreshPractice())) throw Error(freshSample);
   const a = { ...session },
     id = crypto.randomUUID();
   const offline = !navigator.onLine;

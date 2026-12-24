@@ -1268,3 +1268,26 @@ select {
 .b-cancelled, .b-reversed, .b-returned { background: #eceeed; color: #505d5a; }
 .b-cancelled i, .b-reversed i, .b-returned i { background: #505d5a; }
 .void-mark { border: 2px solid #a3261c; color: #a3261c; padding: .4rem .8rem; margin: 1rem 0; text-align: center; font-weight: bold; letter-spacing: .08em; }
+
+.demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px clamp(22px, 3.2vw, 56px); background: #fbf0d5; border-bottom: 1px solid #ecd9a6; color: #6b4c12; font-size: 12px; }
+.demo-roles { display: flex; border: 1px solid #c9ad6a; border-radius: 7px; overflow: hidden; background: #fff; }
+.demo-roles button { padding: 7px 12px; color: inherit; font-weight: 600; }
+.demo-roles button + button { border-left: 1px solid #c9ad6a; }
+.demo-roles button[aria-pressed="true"] { background: #6b4c12; color: #fff; }
+.demo-reset { display: flex; align-items: center; gap: 5px; margin-left: auto; padding: 7px 4px; color: inherit; font-weight: 600; }
+@media (max-width: 570px) {
+  .demo-bar { padding-inline: 16px; }
+  .demo-reset { order: 1; }
+  .demo-roles { order: 2; flex: 1 0 100%; }
+  .demo-roles button { flex: 1 1 auto; padding: 9px 4px; }
+}
+@media print { .demo-bar { display: none; } }
+
+/* On a narrow phone the page name shortens instead of pushing the language button off the screen. */
+.topbar .crumb { min-width: 0; }
+.topbar .crumb-page { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .top-actions { flex-shrink: 0; }
+@media (max-width: 360px) {
+  .page-heading { flex-wrap: wrap; }
+  .metric small { overflow-wrap: anywhere; }
+}

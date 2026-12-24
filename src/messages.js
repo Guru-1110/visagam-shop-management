@@ -20,6 +20,7 @@ const tamil = {
   "This receipt was reversed": "இந்த ரசீது ரத்து செய்யப்பட்டது",
   "A receipt that was refunded cannot be reversed": "பணம் திருப்பிக் கொடுத்த ரசீதை ரத்து செய்ய முடியாது",
   "This does not match the difference recorded at the day close": "இது நாள் முடிவில் பதிவான வித்தியாசத்துடன் பொருந்தவில்லை",
+  "Fresh sample data is ready. Earlier demo entries were cleared.": "புதிய மாதிரித் தரவு தயார். முந்தைய மாதிரிப் பதிவுகள் நீக்கப்பட்டன.",
   "Sign-in expired": "உள்நுழைவு காலாவதியானது",
 };
 // An entry waits in review for one of these reasons until the owner enters it with the right name.

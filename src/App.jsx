@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownLeft,
@@ -54,7 +54,12 @@ import {
   referEntry,
   firebaseClient,
   freeShared,
+  freshSample,
+  hasSms,
+  practiceEvidence,
+  refreshPractice,
   sharedSite,
+  showAs,
 } from "./store.js";
 import { choices, forms, optionsTa, refill } from "./forms.js";
 import { nameReasons, say } from "./messages.js";
@@ -301,7 +306,7 @@ function Dashboard({ data, ta, t, go, act, actor }) {
           <div className="notice"><span>{t("Set the receipt numbers for this counter before collecting cash.", "ரொக்க வசூலுக்கு ரசீது எண்களை அமைக்கவும்.")}</span>
             <button onClick={() => act("book")}>{t("Set up receipt book", "ரசீது புத்தகம்")}</button></div>
       )}
-      {actor.role === "owner" && !live && (
+      {roles.sale.includes(actor.role) && !live && (
         <details className="practice-guide">
           <summary>{t("Try a sale with sample data", "மாதிரி விற்பனை பயிற்சி")}</summary>
           <ol>
@@ -386,9 +391,11 @@ function Dashboard({ data, ta, t, go, act, actor }) {
           <div>
             <h2>{t("Recent bills", "சமீபத்திய பில்கள்")}</h2>
           </div>
-          <button className="text-btn" onClick={() => go("sales")}>
-            {t("View all bills", "அனைத்து பில்கள்")} <ArrowRight size={15} />
-          </button>
+          {actor.role !== "driver" && (
+            <button className="text-btn" onClick={() => go("sales")}>
+              {t("View all bills", "அனைத்து பில்கள்")} <ArrowRight size={15} />
+            </button>
+          )}
         </div>
         <Register
           table="loads"
@@ -986,6 +993,37 @@ function Access({ onClose, t, ta, data }) {
     </Modal>
   );
 }
+function DemoBar({ role, t, ta, onRole }) {
+  return (
+    <div className="demo-bar">
+      <b>{t("Demo · sample data only", "மாதிரி · பயிற்சி தரவு மட்டும்")}</b>
+      <div className="demo-roles" role="group" aria-label={t("Use the app as", "எந்தப் பொறுப்பில் பார்க்க")}>
+        {["owner", "cashier", "driver"].map((x) => (
+          <button key={x} aria-pressed={role === x} onClick={() => onRole(x)}>
+            {roleName(x, ta)}
+          </button>
+        ))}
+      </div>
+      <button
+        className="demo-reset"
+        onClick={() => {
+          if (
+            confirm(
+              t(
+                "Clear your demo entries and start again?",
+                "உங்கள் மாதிரிப் பதிவுகளை நீக்கி மீண்டும் தொடங்கவா?",
+              ),
+            )
+          )
+            void refreshPractice(true);
+        }}
+      >
+        <RefreshCw size={14} />
+        {t("Reset", "மீட்டமை")}
+      </button>
+    </div>
+  );
+}
 async function getAttachment(row, data, actor) {
   const file = live
     ? await (
@@ -995,7 +1033,7 @@ async function getAttachment(row, data, actor) {
         device: actor.device,
         ref: row.id,
       })
-    : data.evidence[row.id];
+    : await practiceEvidence(row.id);
   const bin = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bin], { type: file.mime }));
   const a = document.createElement("a");
@@ -1094,6 +1132,16 @@ export default function App() {
       return () => clearTimeout(id);
     }
   }, [toast]);
+  // The sample data was replaced, so an open form may name entries that are gone.
+  const started = state.cache?.started,
+    sample = useRef(started);
+  useEffect(() => {
+    if (sample.current && sample.current !== started) {
+      A(null);
+      S(say(freshSample, ta));
+    }
+    sample.current = started;
+  }, [started]);
   const data = state.cache?.data,
     actor = state.session;
   const stage = data?.settings.shop?.stage || "1a";
@@ -1138,10 +1186,10 @@ export default function App() {
       setup: "opening",
     }[page];
   const actions = (menus[page] || [])
-    .filter((id) => !freeShared || id !== "messageRetry")
+    .filter((id) => hasSms || id !== "messageRetry")
     .filter((id) => roles[id]?.includes(actor.role));
   const tabs = (groupTables[page] || [])
-    .filter((id) => !freeShared || id !== "messages")
+    .filter((id) => hasSms || id !== "messages")
     // Cashiers receive worker names only, so this table would show wrong zeros.
     .filter((id) => id !== "workers" || actor.role === "owner")
     .filter(
@@ -1212,10 +1260,8 @@ export default function App() {
               {actor.role === "owner" ? "VB" : actor.role[0].toUpperCase()}
             </span>
             <div>
-              <b>{live ? personName(data, actor.uid, ta) : t("Shop owner", "கடை உரிமையாளர்")}</b>
-              <small>
-                {live ? roleName(actor.role, ta) : t("Practice workspace", "பயிற்சி பணியிடம்")}
-              </small>
+              <b>{personName(data, actor.uid, ta)}</b>
+              <small>{roleName(actor.role, ta)}</small>
             </div>
             {live && (
               <button aria-label="Sign out" onClick={logout}>
@@ -1244,7 +1290,7 @@ export default function App() {
               alt="Visagam Building Materials"
             />
             <span>/</span>
-            {current[ta ? 2 : 1]}
+            <span className="crumb-page">{current[ta ? 2 : 1]}</span>
           </div>
           <div className="top-actions">
             <span className={"connection " + (!online ? "disconnected" : "")}>
@@ -1256,6 +1302,18 @@ export default function App() {
             </button>
           </div>
         </header>
+        {!live && (
+          <DemoBar
+            role={actor.role}
+            t={t}
+            ta={ta}
+            onRole={(role) => {
+              A(null);
+              go("overview");
+              void showAs(role);
+            }}
+          />
+        )}
         <div className="content">
           <div className="page-heading">
             <div>
@@ -1277,7 +1335,7 @@ export default function App() {
                 {!live
                   ? t("Practice data", "பயிற்சி தரவு")
                   : data.settings.shop?.scope || "Pilot"}{" "}
-                <span>·</span> {t("Sayalkudi shop", "சாயல்குடி கடை")}
+                <span>·</span> {live ? t("Sayalkudi shop", "சாயல்குடி கடை") : t("Demo shop", "மாதிரி கடை")}
                 {sharedSite && <button className="text-btn" onClick={() => location.assign(live ? "/?mode=demo#practice" : "/")}>
                   {live ? t("Practice", "பயிற்சி") : t("Back to shop", "கடைக்கு திரும்பு")}
                 </button>}

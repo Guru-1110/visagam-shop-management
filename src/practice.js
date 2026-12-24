@@ -4,29 +4,28 @@ import {
   memoryStore,
   post,
 } from "../functions/ledger.js";
-export const practiceActor = {
-  shop: "practice",
-  uid: "Owner",
-  device: "Counter",
-  role: "owner",
+// The people a visitor can be in the demo.
+export const practiceActors = {
+  owner: { shop: "practice", uid: "Owner", device: "Counter", role: "owner" },
+  cashier: { shop: "practice", uid: "Devi", device: "Billing desk", role: "cashier" },
+  driver: { shop: "practice", uid: "Kumar", device: "Tractor phone", role: "driver" },
 };
+const practiceActor = practiceActors.owner,
+  names = { Owner: "Arun", Devi: "Devi", Kumar: "Kumar" };
 export async function practiceData() {
   const s = emptyData(),
     db = memoryStore(s);
   const today = businessDay(),
     now = Date.now();
-  for (const [uid, role, device] of [
-    ["Owner", "owner", "Counter"],
-    ["Kumar", "driver", "Tractor phone"],
-  ]) {
-    db.set("members", uid, { role, active: true });
+  for (const { uid, role, device } of Object.values(practiceActors)) {
+    db.set("members", uid, { role, active: true, name: names[uid] });
     db.set("devices", device, { uid, active: true, expected: true });
   }
   db.set("settings", "shop", { scope: "Pilot", stage: "2" });
   let seq = 0;
   const emit = async (type, p, day = today, actor = practiceActor) => {
     const id = "sample-" + String(++seq).padStart(3, "0");
-    const at = Date.parse(day + "T10:00:00+05:30") + seq * 60000;
+    const at = Math.min(now, Date.parse(day + "T10:00:00+05:30") + seq * 60000);
     await post(
       db,
       {
@@ -61,6 +60,11 @@ export async function practiceData() {
   await emit(
     "book",
     { book: "CT", collector: "Owner", start: 1, end: 500 },
+    first,
+  );
+  await emit(
+    "book",
+    { book: "BD", collector: "Devi", start: 1, end: 500 },
     first,
   );
   await emit(
@@ -127,7 +131,7 @@ export async function practiceData() {
         "sale",
         {
           customer,
-          site: ["Mukaiyur", "Sayalkudi", "Kadaladi"][j % 3],
+          site: ["Temple Street", "Lake Road", "Bus Stand"][j % 3],
           material,
           unit,
           quantity,
@@ -143,12 +147,7 @@ export async function practiceData() {
       if (j !== 1 || i % 2 === 0) {
         const driver = i === 0 && j === 2,
           actor = driver
-            ? {
-                ...practiceActor,
-                uid: "Kumar",
-                device: "Tractor phone",
-                role: "driver",
-              }
+            ? practiceActors.driver
             : practiceActor;
         await emit(
           "receipt",

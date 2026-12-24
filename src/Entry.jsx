@@ -3,7 +3,7 @@ import { X, Check, ArrowRight } from "lucide-react";
 import { businessDay } from "../functions/ledger.js";
 import { forms, labels, optionsTa, choices, typedChoices } from "./forms.js";
 import { say } from "./messages.js";
-import { submit, nextReceipt, freeShared } from "./store.js";
+import { submit, nextReceipt, hasSms } from "./store.js";
 export const rupees = (v) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -50,7 +50,7 @@ export function Entry({
   onSaved,
 }) {
   const [title, spec] = forms[action];
-  const fields = freeShared ? spec.filter((f) => f.key !== "sms") : spec;
+  const fields = hasSms ? spec : spec.filter((f) => f.key !== "sms");
   const t = (en, tm) => (ta ? tm : en);
   const [values, setValues] = useState(() => {
     const v = { ...initial };
