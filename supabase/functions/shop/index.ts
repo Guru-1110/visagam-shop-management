@@ -1,11 +1,10 @@
 import postgres from "npm:postgres@3.4.7";
 import {
-  allTables,
-  emptyData,
   name,
   post,
   businessDay,
   sameName,
+  viewFor,
 } from "../_shared/ledger.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, {
@@ -85,97 +84,7 @@ Deno.serve(async (req) => {
           throw Error("Invalid entry or unsupported SMS request");
         out = await post(db, p.event, actor);
       } else if (method === "workspace") {
-        const data = emptyData();
-        for (const t of allTables) {
-          if (["refs", "evidence", "messages"].includes(t)) continue;
-          // A cashier pays wages, so they choose a worker but do not see rates or dues.
-          if (t === "workers" && actor.role === "cashier") {
-            for (const { id } of await list(t)) data.workers[id] = { id };
-            continue;
-          }
-          if (
-            actor.role !== "owner" &&
-            ["reviews", "wages", "workers", "costs"].includes(t)
-          )
-            continue;
-          if (
-            actor.role === "driver" &&
-            ![
-              "trips",
-              "receipts",
-              "books",
-              "funds",
-              "devices",
-              "members",
-              "events",
-              "customers",
-            ].includes(t)
-          )
-            continue;
-          for (const row of await list(t)) {
-            if (actor.role === "driver") {
-              const allowed =
-                t === "customers"
-                  ? row.collector === uid || row.collectors?.includes(uid)
-                  : t === "devices"
-                    ? row.id === device
-                    : ["funds", "members"].includes(t)
-                      ? row.id === uid
-                      : t === "trips"
-                        ? row.driver === uid
-                        : t === "events"
-                          ? row.uid === uid
-                          : row.collector === uid;
-              if (!allowed) continue;
-              if (t === "customers") {
-                data.customers[row.id] = { id: row.id, name: row.name };
-                continue;
-              }
-            }
-            if (
-              actor.role === "cashier" &&
-              ((t === "funds" && row.id === "drawer") ||
-                (t === "events" && row.uid !== uid))
-            )
-              continue;
-            if (actor.role !== "owner") {
-              if (t === "customers") delete row.phone;
-              if (t === "events") {
-                delete row.fingerprint;
-                if (row.p) delete row.p.phone;
-              }
-            }
-            data[t][row.id] = row;
-          }
-        }
-        if (actor.role === "driver") {
-          // The app hides the trips page until it knows the shop has reached that stage.
-          const { stage } = (await get("settings", "shop")) || {};
-          data.settings.shop = { id: "shop", stage };
-          for (const trip of Object.values(data.trips)) {
-            if (!trip.load) continue;
-            const load = await get("loads", trip.load);
-            if (load) {
-              data.loads[load.id] = Object.fromEntries(
-                [
-                  "id",
-                  "customer",
-                  "site",
-                  "material",
-                  "quantity",
-                  "unit",
-                  "bill",
-                  "due",
-                  "total",
-                  "day",
-                ].map((k) => [k, load[k]]),
-              );
-              const c = await get("customers", load.customer);
-              if (c) data.customers[c.id] = { id: c.id, name: c.name };
-            }
-          }
-        }
-        out = { actor, data };
+        out = { actor, data: await viewFor(db, actor) };
       } else if (method === "backup") {
         if (actor.role !== "owner") deny();
         out = await tx`select shop, category, id, body from visagam.records

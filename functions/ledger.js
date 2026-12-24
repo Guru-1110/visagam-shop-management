@@ -88,6 +88,101 @@ export function memoryStore(data) {
     all: async (t) => Object.values(data[t]),
   };
 }
+// What each role may see. The server sends only this, and the demo shows the same.
+export async function viewFor(db, { role, uid, device }) {
+  const data = emptyData();
+  for (const t of allTables) {
+    if (["refs", "evidence", "messages"].includes(t)) continue;
+    // A cashier pays wages, so they choose a worker but do not see rates or dues.
+    if (t === "workers" && role === "cashier") {
+      for (const { id } of await db.all(t)) data.workers[id] = { id };
+      continue;
+    }
+    if (
+      role !== "owner" &&
+      ["reviews", "wages", "workers", "costs"].includes(t)
+    )
+      continue;
+    if (
+      role === "driver" &&
+      ![
+        "trips",
+        "receipts",
+        "books",
+        "funds",
+        "devices",
+        "members",
+        "events",
+        "customers",
+      ].includes(t)
+    )
+      continue;
+    for (const saved of await db.all(t)) {
+        const row = structuredClone(saved);
+      if (role === "driver") {
+        const allowed =
+          t === "customers"
+            ? row.collector === uid || row.collectors?.includes(uid)
+            : t === "devices"
+              ? row.id === device
+              : ["funds", "members"].includes(t)
+                ? row.id === uid
+                : t === "trips"
+                  ? row.driver === uid
+                  : t === "events"
+                    ? row.uid === uid
+                    : row.collector === uid;
+        if (!allowed) continue;
+        if (t === "customers") {
+          data.customers[row.id] = { id: row.id, name: row.name };
+          continue;
+        }
+      }
+      if (
+        role === "cashier" &&
+        ((t === "funds" && row.id === "drawer") ||
+          (t === "events" && row.uid !== uid))
+      )
+        continue;
+      if (role !== "owner") {
+        if (t === "customers") delete row.phone;
+        if (t === "events") {
+          delete row.fingerprint;
+          if (row.p) delete row.p.phone;
+        }
+      }
+      data[t][row.id] = row;
+    }
+  }
+  if (role === "driver") {
+    // The app hides the trips page until it knows the shop has reached that stage.
+    const { stage } = (await db.get("settings", "shop")) || {};
+    data.settings.shop = { id: "shop", stage };
+    for (const trip of Object.values(data.trips)) {
+      if (!trip.load) continue;
+      const load = await db.get("loads", trip.load);
+      if (load) {
+        data.loads[load.id] = Object.fromEntries(
+          [
+            "id",
+            "customer",
+            "site",
+            "material",
+            "quantity",
+            "unit",
+            "bill",
+            "due",
+            "total",
+            "day",
+          ].map((k) => [k, load[k]]),
+        );
+        const c = await db.get("customers", load.customer);
+        if (c) data.customers[c.id] = { id: c.id, name: c.name };
+      }
+    }
+  }
+  return data;
+}
 export function assert(ok, message) {
   if (!ok) throw new Error(message);
 }
