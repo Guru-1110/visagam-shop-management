@@ -11,6 +11,9 @@
     "check:offline": "node scripts/offline-check.mjs",
     "check:entries": "node scripts/entry-check.mjs",
     "build:live": "node scripts/build-live.mjs",
+    "check:demo": "node scripts/demo-check.mjs",
+    "build:demo": "node scripts/build-demo.mjs",
+    "preview:demo": "vite preview --outDir dist-demo --host 127.0.0.1 --port 4180 --strictPort",
     "build:free": "node scripts/build-free.mjs",
     "prepare:edge": "node scripts/prepare-edge.mjs"
   },

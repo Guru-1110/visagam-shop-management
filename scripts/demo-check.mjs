@@ -1,0 +1,209 @@
+// Builds the public demo with the real command and uses it as a visitor would.
+import assert from "node:assert/strict";
+import { execSync } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { chromium } from "playwright-core";
+import { loadEnv } from "vite";
+import { runAll, serve } from "../tests/support/site.mjs";
+
+execSync("npm run build:demo", { stdio: ["ignore", "ignore", "inherit"] });
+const site = await serve(resolve("dist-demo"));
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH || undefined,
+  headless: true,
+});
+const morning = Date.parse("2026-12-24T09:00:00+05:30"),
+  oneDay = 86400000;
+
+async function visitor({ width = 390, time } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height: 844 } });
+  if (time) await ctx.clock.setFixedTime(time);
+  const self = { ctx, errors: [], outside: [] };
+  ctx.on("request", (r) => {
+    if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(site.address)) self.outside.push(r.url());
+  });
+  self.tab = async () => {
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", (e) => self.errors.push(e.message));
+    page.on("dialog", (d) => d.accept());
+    await page.goto(site.address);
+    await page.getByRole("heading", { name: "Daily overview" }).waitFor();
+    return page;
+  };
+  self.page = await self.tab();
+  return self;
+}
+const go = async (page, title) => {
+  await page.locator(".mobile-toggle").click();
+  await page.locator(".sidebar").getByRole("button", { name: title }).click();
+};
+const as = async (page, role) => {
+  await page.getByRole("button", { name: role, exact: true }).click();
+  await page.locator(`.demo-roles [aria-pressed="true"]`).getByText(role).waitFor();
+};
+const fillBill = async (page, customer) => {
+  await page.getByRole("button", { name: "New bill" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByPlaceholder("Type a name or choose a saved customer").fill(customer);
+  await dialog.getByLabel("Delivery site").fill("Lake Road");
+  await dialog.getByRole("button", { name: "Paid in full · Cash" }).click();
+  return dialog;
+};
+const bill = async (page, customer) => {
+  const dialog = await fillBill(page, customer);
+  await dialog.getByRole("button", { name: "Save entry" }).click();
+  await dialog.waitFor({ state: "hidden" });
+};
+const hasBill = async (page, customer) => {
+  await go(page, "Sales & bills");
+  await page.locator("tbody tr").first().waitFor();
+  return (await page.locator("tbody tr").filter({ hasText: customer }).count()) > 0;
+};
+const fresh = (page) => page.getByText("Fresh sample data is ready").waitFor();
+
+const checks = {
+  "opened the next day: the sample data is from today and a new bill saves": async () => {
+    const v = await visitor({ time: morning });
+    await bill(v.page, "First day visitor");
+    assert(await hasBill(v.page, "First day visitor"));
+    // The same day, a reload keeps the visitor's own entries.
+    await v.page.reload();
+    assert(await hasBill(v.page, "First day visitor"));
+    await v.ctx.clock.setFixedTime(morning + oneDay);
+    await v.page.reload();
+    await v.page.getByText(/25 December 2026/i).waitFor();
+    assert.equal(await v.page.getByText("Finish the previous day").count(), 0);
+    await bill(v.page, "Second day visitor");
+    assert(await hasBill(v.page, "Second day visitor"));
+    assert(!(await hasBill(v.page, "First day visitor")));
+    assert.deepEqual(v.errors, []);
+  },
+  "left open overnight: saving renews the sample data, then a new bill saves": async () => {
+    const v = await visitor({ time: morning });
+    const dialog = await fillBill(v.page, "Night visitor");
+    await v.ctx.clock.setFixedTime(morning + oneDay);
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await fresh(v.page);
+    await dialog.waitFor({ state: "hidden" });
+    await bill(v.page, "Morning visitor");
+    // Coming back to the page is enough to renew it too.
+    await v.ctx.clock.setFixedTime(morning + 2 * oneDay);
+    await v.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await fresh(v.page);
+    await bill(v.page, "Third day visitor");
+    assert(!(await hasBill(v.page, "Morning visitor")));
+    assert.deepEqual(v.errors, []);
+  },
+  "owner, cashier and driver share one ledger, and each sees only their part": async () => {
+    const v = await visitor(),
+      { page } = v;
+    await as(page, "Cashier");
+    await bill(page, "Shared customer");
+    await go(page, "Collections");
+    assert.equal(await page.getByRole("cell", { name: "Drawer", exact: true }).count(), 0);
+    await as(page, "Driver");
+    assert.equal(await page.getByRole("button", { name: "New bill" }).count(), 0);
+    await page.locator(".mobile-toggle").click();
+    const pages = await page.locator(".sidebar nav button").allTextContents();
+    assert(!pages.some((x) => /Sales|Wages/.test(x)), pages.join());
+    await page.locator(".scrim").click({ position: { x: 380, y: 400 } });
+    // Drivers have no bills page, so their first page must not link to it.
+    assert.equal(await page.getByRole("button", { name: "View all bills" }).count(), 0, "a driver is sent to an empty page");
+    await page.locator(".content").getByRole("button", { name: "Record payment" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Amount (₹)").fill("1234");
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    // The role is kept on reload. A second tab can be another person in the same ledger.
+    await page.reload();
+    await page.locator(`.demo-roles [aria-pressed="true"]`).getByText("Driver").waitFor();
+    const owner = await v.tab();
+    assert(await hasBill(owner, "Shared customer"));
+    await go(owner, "Collections");
+    await owner.locator("tbody tr").filter({ hasText: "₹1,234" }).getByText("Kumar").waitFor();
+    assert.deepEqual(v.errors, []);
+  },
+  "reset clears the visitor's entries in every open tab": async () => {
+    const v = await visitor(),
+      other = await v.tab();
+    await bill(v.page, "Reset visitor");
+    assert(await hasBill(other, "Reset visitor"));
+    await v.page.getByRole("button", { name: "Reset" }).click();
+    await fresh(v.page);
+    await fresh(other);
+    for (const page of [v.page, other]) assert(!(await hasBill(page, "Reset visitor")));
+    await bill(v.page, "After reset");
+    assert.deepEqual(v.errors, []);
+  },
+  "a small phone, in English and Tamil: the label shows and nothing is cut off": async () => {
+    const v = await visitor({ width: 320 }),
+      { page } = v;
+    const fits = async (role) => {
+      const cut = await page.evaluate(() =>
+        [document.documentElement, ...document.querySelectorAll(".demo-bar *")]
+          .filter((x) => x.scrollWidth > Math.max(x.clientWidth, 1) + 1 && getComputedStyle(x).display !== "inline")
+          .map((x) => x.className || x.tagName));
+      assert.deepEqual(cut, [], role + ": cut off");
+    };
+    await page.getByText("Demo · sample data only").waitFor();
+    for (const role of ["Owner", "Cashier", "Driver"]) (await as(page, role), await fits(role));
+    await page.getByRole("button", { name: "தமிழ்" }).click();
+    await page.getByText("மாதிரி · பயிற்சி தரவு மட்டும்").waitFor();
+    for (const role of ["உரிமையாளர்", "காசாளர்", "ஓட்டுநர்"]) (await as(page, role), await fits(role));
+    assert.deepEqual(v.errors, []);
+  },
+  "works with no signal, and never contacts another site": async () => {
+    const v = await visitor();
+    await v.page.evaluate(() => navigator.serviceWorker.ready);
+    await v.ctx.setOffline(true);
+    await v.page.reload();
+    await v.page.getByRole("heading", { name: "Daily overview" }).waitFor();
+    await v.page.getByRole("button", { name: "Record payment" }).first().click();
+    const dialog = v.page.getByRole("dialog");
+    await dialog.getByLabel("Amount (₹)").fill("250");
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(v.outside, []);
+    assert.deepEqual(v.errors, []);
+  },
+  "a file added to an entry can be opened again": async () => {
+    const v = await visitor(),
+      { page } = v;
+    const dialog = await fillBill(page, "File visitor");
+    await dialog.getByRole("button", { name: "More details" }).click();
+    await dialog.locator("input[type=file]").setInputFiles({
+      name: "slip.png", mimeType: "image/png", buffer: Buffer.from("89504e470d0a1a0a", "hex"),
+    });
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await go(page, "Shop settings");
+    await page.locator("tbody tr").first().getByRole("button", { name: /View details/ }).click();
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      dialog.getByRole("button", { name: "Download document" }).click(),
+    ]);
+    assert.equal(file.suggestedFilename(), "slip.png");
+    assert.deepEqual(v.errors, []);
+  },
+  // Compares with this computer's real settings. Prints only the name of a setting, never its value.
+  "none of this computer's private settings are in the demo": async () => {
+    const files = (await readdir("dist-demo", { recursive: true, withFileTypes: true })).filter((f) => f.isFile());
+    const text = (await Promise.all(files.map((f) => readFile(join(f.parentPath, f.name), "utf8")))).join("\n");
+    const digits = text.replace(/[\s()+-]/g, "");
+    for (const [name, value] of Object.entries(loadEnv("production", process.cwd(), "VITE_"))) {
+      if (name === "VITE_SHOP_ID") continue; // The shop's public name, also in the logo.
+      const parts = value.split("\n").map((x) => x.trim()).filter((x) => x.length > 3);
+      assert(!parts.some((x) => text.includes(x)), name + " is in the demo");
+      if (name === "VITE_SHOP_PHONE") {
+        const phone = value.replace(/\D/g, "").slice(-10);
+        assert(phone.length < 10 || !digits.includes(phone), name + " is in the demo");
+      }
+    }
+  },
+};
+await runAll(checks, async () => {
+  await browser.close();
+  await site.close();
+});

@@ -2,13 +2,13 @@
 // Supabase on this computer and never to the live project.
 import { chromium } from "playwright-core";
 import { build } from "vite";
-import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { cacheBuild } from "../../scripts/precache.mjs";
 import { fakeSupabase } from "./fake-supabase.mjs";
+import { runAll, serve } from "./site.mjs";
 
 export const shop = await fakeSupabase();
 const root = await mkdtemp(join(tmpdir(), "visagam-check-"));
@@ -23,27 +23,8 @@ await build({
   build: { outDir: root, emptyOutDir: true },
 });
 await cacheBuild(root);
-const types = {
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".png": "image/png",
-  ".webmanifest": "application/manifest+json",
-};
-const site = createServer(async (req, res) => {
-  const { pathname } = new URL(req.url, "http://localhost");
-  try {
-    const path = resolve(root, "." + (pathname === "/" ? "/index.html" : pathname));
-    if (!path.startsWith(root)) throw Error();
-    const file = await readFile(path);
-    res.setHeader("content-type", types[extname(path)] || "application/octet-stream");
-    res.end(file);
-  } catch {
-    res.writeHead(404).end();
-  }
-});
-await new Promise((ok) => site.listen(0, "127.0.0.1", ok));
-const address = "http://127.0.0.1:" + site.address().port;
+const site = await serve(root);
+const { address } = site;
 
 export const owner = shop.addUser("owner@example.test", { role: "owner" });
 shop.put("settings", "shop", { scope: "Pilot", stage: "2" });
@@ -111,28 +92,9 @@ export async function phone(name, { clock = false, role = "cashier", approved } 
   return self;
 }
 
-// Runs the checks at the same time, each with its own phones, and prints every result.
-export async function runChecks(checks) {
-  let failed = 0;
-  const only = process.argv[2];
-  try {
-    await Promise.all(
-      Object.entries(checks)
-        .filter(([name]) => !only || name.includes(only))
-        .map(async ([name, run]) => {
-          try {
-            await run();
-            console.log("PASS  " + name);
-          } catch (e) {
-            failed++;
-            console.log("FAIL  " + name + "\n      " + e.message.split("\n").slice(0, 6).join("\n      "));
-          }
-        }),
-    );
-  } finally {
+export const runChecks = (checks) =>
+  runAll(checks, async () => {
     await browser.close();
-    await Promise.all([shop.close(), new Promise((ok) => site.close(ok))]);
+    await Promise.all([shop.close(), site.close()]);
     await rm(root, { recursive: true, force: true });
-  }
-  if (failed) process.exitCode = 1;
-}
+  });

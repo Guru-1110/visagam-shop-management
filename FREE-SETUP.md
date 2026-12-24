@@ -16,3 +16,13 @@ insert into visagam.records (shop,category,id,body) values
 
 5. Select Check access. Register each staff member and their phone in Shop settings. Verify a sale, an offline receipt, a reconnect, and a driver-to-counter handover on two real devices. Reconcile with the numbered books during the pilot.
 6. Keep database backups outside the shop computer. With the linked CLI, use `supabase db dump --linked --data-only --schema visagam -f visagam-backup.sql`. Protect that file as financial data and test a restore into an empty test database with the migration applied. Auth accounts are separate from the ledger dump. The browser export is a report. Free-plan limits and inactivity pauses can interrupt sync; outstanding entries stay in the device queue until it can reconnect. Monitor the project's usage before expanding.
+
+## Public demo
+
+The demo is a separate site with sample data only. `npm run build:demo` ignores every `.env` file and every `VITE_` setting on the computer, so the demo holds no Supabase settings, address or phone, and it cannot connect to the shop.
+
+1. In Cloudflare, create a **second** Pages project from this repository. Do not use the shop's project.
+2. Set the build command to `npm run build:demo` and the output directory to `dist-demo`. Add no environment variables.
+3. Open the new pages.dev address on a phone. Check that the yellow Demo bar shows, make a bill, switch to Driver, then select Reset.
+
+To try it on this computer first, run `npm run build:demo`, then `npm run preview:demo`, and open http://127.0.0.1:4180. `npm run check:demo` tests it in Chrome.

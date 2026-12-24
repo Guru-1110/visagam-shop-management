@@ -9,6 +9,7 @@ artifacts/
 
 dist-live/
 dist-free/
+dist-demo/
 supabase/.temp/
 supabase/functions/_shared/
 *.sql.gz
