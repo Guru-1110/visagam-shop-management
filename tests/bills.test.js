@@ -446,6 +446,69 @@ test("a waiting bill with unverified UPI money: approval covers only the unpaid 
   assert.equal((await s.send(b.load)).status, "posted");
 });
 
+// Printing.
+test("printing is recorded, so a second print is a duplicate, and it moves nothing else", async () => {
+  const s = await shop();
+  const b = await s.bill(2, { paid: 200000 });
+  await s.run("count", { amount: 200000 });
+  const before = structuredClone(s.data.days[dayOf(1)]);
+  await s.run("submitDevice", {}, s.who.cashier);
+  s.goTo(2);
+  const one = await s.run("printed", { kind: "bill", ref: b.load }, s.who.cashier);
+  assert.equal(one.status, "posted");
+  assert.equal(s.data.loads[b.load].printed, 1);
+  // A print must not undo the drawer count, reopen a finished phone or start a new day.
+  assert.deepEqual(s.data.days, { [dayOf(1)]: before });
+  assert.equal(s.data.settings.activeDay.day, dayOf(1));
+  assert.equal(s.data.devices["cashier-phone"].submitted, dayOf(1));
+  await s.run("printed", { kind: "bill", ref: b.load }, s.who.owner);
+  assert.equal(s.data.loads[b.load].printed, 2);
+  await s.run("printed", { kind: "receipt", ref: b.id }, s.who.cashier);
+  assert.equal(s.data.receipts[b.id].printed, 1);
+  assert.deepEqual([s.drawer, s.due(b.load)], [200000, 0]);
+  // Every item with the same bill number is on the same paper.
+  const { bill } = s.data.loads[b.load];
+  const second = await s.bill(1, { newCustomer: false, bill, paid: 100000 }, s.who.cashier, { day: 1 });
+  assert.equal(second.status, "posted");
+  await s.run("printed", { kind: "bill", ref: second.load });
+  assert.deepEqual([b, second].map((x) => s.data.loads[x.load].printed), [3, 1]);
+});
+test("a waiting bill cannot be printed as a bill, and a driver prints only their own receipts", async () => {
+  const s = await shop();
+  const w = await s.bill(5, { payLater: true, phone: "9876500001", paid: 100000 });
+  assert.equal(w.status, "waiting");
+  await assert.rejects(s.run("printed", { kind: "bill", ref: w.load }), /waiting|not a bill/i);
+  await assert.rejects(s.run("printed", { kind: "bill", ref: w.id }), /waiting|not a bill/i);
+  // The money was taken, so its receipt can be printed.
+  assert.equal((await s.run("printed", { kind: "receipt", ref: w.id }, s.who.cashier)).status, "posted");
+  await assert.rejects(s.run("printed", { kind: "receipt", ref: w.id }, s.who.driver), /another role/);
+  // A receipt printed with no signal may still be waiting for review. The print is kept.
+  const lost = await s.run("printed", { kind: "receipt", ref: "not-here" }, s.who.cashier, { event: { offline: true } });
+  assert.equal(lost.status, "posted");
+});
+test("bills and receipts keep the time they were made, also with no signal", async () => {
+  const s = await shop();
+  const made = start - 3600000;
+  const a = await s.bill(1, { paid: 100000 }, s.who.cashier, { event: { offline: true, created: made } });
+  assert.deepEqual([s.data.loads[a.load].at, s.data.receipts[a.id].at], [made, made]);
+  // A phone with a wrong clock: use the time the shop received it.
+  for (const created of [start + 10 ** 9, start - 5 * 86400000, "x"]) {
+    const b = await s.bill(1, { paid: 100000 }, s.who.cashier, { event: { offline: true, created } });
+    assert(s.data.loads[b.load].at > start && s.data.loads[b.load].at < start + 86400000);
+  }
+});
+test("the owner chooses the print size; older apps do not clear it, and drivers receive it", async () => {
+  const s = await shop();
+  const p = { scope: "Pilot", stage: "2" };
+  assert.equal(s.data.settings.shop.printSize, "80 mm");
+  for (const printSize of ledger.printSizes) await s.run("policy", { ...p, printSize });
+  assert.deepEqual(ledger.printSizes, ["80 mm", "58 mm", "A4", "A5"]);
+  await assert.rejects(s.run("policy", { ...p, printSize: "Letter" }));
+  await s.run("policy", p, s.who.owner, { event: { format: 2 } });
+  const seen = await viewFor(memoryStore(s.data), s.who.driver);
+  assert.equal(seen.settings.shop.printSize, "A5");
+});
+
 // No signal.
 test("a credit request made with no signal is decided when it arrives", async () => {
   const s = await shop();
@@ -480,7 +543,7 @@ test("every new message has Tamil", () => {
     "Approve or refuse the waiting bill first", "This bill was already decided",
     "The unpaid amount has changed. Check the bill again", "This bill has no unverified payment",
     "This money is not kept apart", "Days to pay must be 0 to 365", "Close the earlier day first",
-    "This action requires a connection",
+    "This action requires a connection", "This is not a bill yet. Wait for the owner’s approval",
   ])
     assert.match(say(message, true), /[\u0B80-\u0BFF]/, message);
 });

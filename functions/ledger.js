@@ -41,6 +41,7 @@ export const roles = {
   refuseBill: ["owner"],
   allowDelivery: ["owner"],
   useAdvance: ["owner"],
+  printed: ["owner", "deputy", "cashier", "driver"],
   returnStock: ["owner"],
   markBook: ["owner", "cashier", "driver"],
 };
@@ -94,6 +95,8 @@ export function memoryStore(data) {
     all: async (t) => Object.values(data[t]),
   };
 }
+// The first is used until the owner chooses another.
+export const printSizes = ["80 mm", "58 mm", "A4", "A5"];
 // A cashier sees only what they typed. The day's cash would tell them what the count should be.
 export function hideExpected(row) {
   if (row.status === "final") return;
@@ -172,8 +175,8 @@ export async function viewFor(db, { role, uid, device }) {
   }
   if (role === "driver") {
     // The app hides the trips page until it knows the shop has reached that stage.
-    const { stage } = (await db.get("settings", "shop")) || {};
-    data.settings.shop = { id: "shop", stage };
+    const { stage, printSize } = (await db.get("settings", "shop")) || {};
+    data.settings.shop = { id: "shop", stage, printSize };
     for (const trip of Object.values(data.trips)) {
       if (!trip.load) continue;
       const load = await db.get("loads", trip.load);
@@ -440,11 +443,11 @@ export const waitingAmount = (w, receipts) => {
   );
 };
 // Turns the details of a bill into a posted sale, with its bill number.
-async function postBill(db, bill, details, day) {
+async function postBill(db, bill, details, day, at) {
   const claim = key("bill", bill),
     { load, ...rest } = details;
   db.set("refs", claim, { customer: rest.customer, day });
-  db.set("loads", load, { ...rest, bill, due: rest.total, day });
+  db.set("loads", load, { ...rest, bill, due: rest.total, day, at });
 }
 const billTaken = (claim, customer, day) =>
   claim &&
@@ -548,6 +551,32 @@ export async function post(db, e, actor, now = Date.now()) {
     assert(!(e.format >= 2) || e.offline, message);
     return review(message);
   }
+  // A print is only noted, so the next one can say "Duplicate". It moves no money, so it does
+  // not start a day, undo a drawer count or reopen a phone that has finished.
+  if (type === "printed") {
+    const count = (table, row) => db.set(table, row.id, { ...row, printed: (row.printed || 0) + 1 });
+    if (option(p.kind, ["bill", "receipt"]) === "receipt") {
+      const r = await db.get("receipts", name(p.ref));
+      assert(actor.role !== "driver" || r?.collector === actor.uid, "This action requires another role");
+      if (r) count("receipts", r);
+      return record("posted");
+    }
+    assert(actor.role !== "driver", "This action requires another role");
+    const l = await db.get("loads", name(p.ref));
+    assert(l, "This is not a bill yet. Wait for the owner’s approval");
+    for (const line of await db.where("loads", "bill", l.bill))
+      if (line.customer === l.customer) count("loads", line);
+    return record("posted");
+  }
+  // The time shown on bills and receipts. An entry made with no signal arrives later, so it
+  // keeps the phone's time, unless that clock is clearly wrong.
+  const madeAt =
+    e.offline &&
+    Number.isInteger(e.created) &&
+    e.created <= now &&
+    businessDay(new Date(e.created)) === day
+      ? e.created
+      : now;
   // A new day can start before the last one is closed. Entries for a day that is still
   // open go to that day, so the shop's current day only moves forward.
   const activeDay = await db.get("settings", "activeDay");
@@ -602,6 +631,7 @@ export async function post(db, e, actor, now = Date.now()) {
         // Older apps do not send these, so keep what the owner saved.
         newLimit: money(p.newLimit ?? policy.newLimit ?? 0),
         payDays: payDays(p.payDays ?? policy.payDays ?? 7),
+        printSize: option(p.printSize ?? policy.printSize ?? printSizes[0], printSizes),
       });
       break;
     case "customer": {
@@ -943,6 +973,7 @@ export async function post(db, e, actor, now = Date.now()) {
             ...(digital && { awaiting: bankReceipt }),
           },
           day,
+          madeAt,
         );
       }
       // Money taken is recorded now, even while the bill waits, so the drawer stays right.
@@ -956,6 +987,7 @@ export async function post(db, e, actor, now = Date.now()) {
           day,
           now,
           false,
+          madeAt,
         );
       if (digital)
         await receive(
@@ -972,12 +1004,13 @@ export async function post(db, e, actor, now = Date.now()) {
           day,
           now,
           false,
+          madeAt,
         );
       await allocate(db, c.id);
       break;
     }
     case "receipt": {
-      const result = await receive(db, p, actor, id, day, now, true);
+      const result = await receive(db, p, actor, id, day, now, true, madeAt);
       if (result) return review(result);
       await allocate(db, p.customer);
       break;
@@ -1470,6 +1503,7 @@ export async function post(db, e, actor, now = Date.now()) {
         unit: "hour",
         quantity: Math.round(working * 1000 / 60),
         day,
+        at: madeAt,
         total: amount,
         due: amount,
         dueDate: date(p.dueDate),
@@ -1723,6 +1757,7 @@ export async function post(db, e, actor, now = Date.now()) {
           ...(pending && { awaiting: pending.id }),
         },
         day,
+        madeAt,
       );
       db.set("approvals", w.id, { ...w, ...decided, status: "approved", amount, dueDate, bill });
       await allocate(db, w.customer);
@@ -1772,7 +1807,7 @@ function payDays(v) {
   assert(Number.isInteger(v) && v >= 0 && v <= 365, "Days to pay must be 0 to 365");
   return v;
 }
-async function receive(db, p, actor, id, day, at, reviewable) {
+async function receive(db, p, actor, id, day, at, reviewable, madeAt = at) {
   const c = await account(db, p.customer),
     amount = positive(p.amount),
     mode = option(p.mode, ["Cash", "UPI", "Bank"]);
@@ -1835,6 +1870,7 @@ async function receive(db, p, actor, id, day, at, reviewable) {
     collector: actor.uid,
     day,
     seq: at,
+    at: madeAt,
     bankRef: note(p.bankRef),
   };
   db.set("receipts", id, receipt);

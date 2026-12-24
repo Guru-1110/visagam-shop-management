@@ -37,6 +37,7 @@ const tamil = {
   "This money is not kept apart": "இந்தப் பணம் தனியாக வைக்கப்படவில்லை",
   "Days to pay must be 0 to 365": "பணம் செலுத்தும் நாட்கள் 0 முதல் 365 வரை இருக்க வேண்டும்",
   "Close the earlier day first": "முதலில் முந்தைய நாளை முடிக்கவும்",
+  "This is not a bill yet. Wait for the owner’s approval": "இது இன்னும் பில் அல்ல. உரிமையாளர் ஒப்புதலுக்குக் காத்திருக்கவும்",
   "This action requires a connection": "இதற்கு இணைய இணைப்பு தேவை",
   "Sign-in expired": "உள்நுழைவு காலாவதியானது",
 };
