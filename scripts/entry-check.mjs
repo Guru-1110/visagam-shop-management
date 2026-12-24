@@ -1,12 +1,15 @@
 // Checks the owner's, cashier's and driver's screens in the shared app.
 import assert from "node:assert/strict";
+import { businessDay } from "../functions/ledger.js";
 import { phone, runChecks, setup, shop } from "../tests/support/shop-app.mjs";
 
 const people = {};
 await setup("vehicle", { vehicle: "Tractor 1", kind: "Tractor", ownership: "Owned" });
 await setup("material", { material: "Sand", unit: "unit", rate: 100000 });
 await setup("worker", { worker: "Loadman", basis: "Day", rate: 80000 });
-await setup("customer", { customer: "Buyer", limit: 10000000 });
+// The checks run at the same time, so each one that adds up dues has its own customer.
+for (const customer of ["Buyer", "Second buyer"])
+  await setup("customer", { customer, limit: 10000000 });
 for (const [key, name, role] of [["kumar", "Kumar", "driver"], ["ravi", "", "driver"]])
   people[key] = shop.addUser(key + "-old@example.test", { role, ...(name && { name }) });
 
@@ -35,6 +38,17 @@ async function person(name, role) {
       if (!(await button.isVisible())) await more.click();
       await button.click();
       await dialog.waitFor();
+      await p.fits(title);
+    },
+    // Every box must be inside the phone's screen, not cut off at the edge.
+    fits: async (title) => {
+      const cut = await dialog.evaluate((d) => {
+        const edge = d.getBoundingClientRect().right;
+        return [...d.querySelectorAll("input, select, textarea")]
+          .filter((x) => x.getBoundingClientRect().right > edge)
+          .map((x) => x.closest("label")?.querySelector("span")?.textContent || x.name || x.type);
+      });
+      assert.deepEqual(cut, [], title + ": boxes cut off");
     },
     choose: (label, option) => box(label).selectOption(option),
     fill: (label, value) => box(label).fill(value),
@@ -159,6 +173,105 @@ const checks = {
     assert.equal(last("payouts").amount, 45000);
     assert.equal(shop.table("workers").Loadman.due, -75000);
     assert.deepEqual([...c.errors, ...o.errors], []);
+  },
+  "the owner cancels bills: from the bill itself, and after a dispatched load comes back": async () => {
+    const o = await person("canceller", "owner"),
+      { page, dialog } = o;
+    const status = (bill, text) =>
+      page.locator("tbody tr").filter({ hasText: bill }).getByText(text, { exact: true }).waitFor();
+    const refresh = () => page.evaluate(() => window.dispatchEvent(new Event("online")));
+    const metric = async (label) =>
+      page.locator(".metric").filter({ hasText: label }).locator("strong").innerText();
+    await setup("adjust", { material: "Sand", quantity: 9000, reason: "Count" });
+    const sale = (load, bill) =>
+      setup("sale", {
+        load, bill, customer: "Second buyer", site: "Site", material: "Sand", unit: "unit",
+        quantity: 2000, rate: 100000, dueDate: businessDay(),
+      });
+    await sale("L1", "B1");
+    await sale("L2", "B1");
+    await sale("L3", "B3");
+    await setup("trip", {
+      ref: "S3", route: "Godown → customer", vehicle: "Tractor 1", outsideDriver: "Mani",
+      material: "Sand", quantity: 2000, load: "L3",
+    });
+    await refresh();
+    await page.locator(".metric").getByText("₹6,000").first().waitFor();
+    await o.go("Sales & bills");
+    await page.getByRole("button", { name: "View details L2" }).click();
+    await dialog.getByRole("button", { name: "Cancel bill" }).click();
+    await o.fits("Cancel bill");
+    await o.fill("Reason", "Wrong customer");
+    await o.save();
+    await status("L1", "Cancelled");
+    await status("L2", "Cancelled");
+    assert.deepEqual(["L1", "L2", "L3"].map((x) => shop.table("loads")[x].due), [0, 0, 200000]);
+    await page.getByRole("button", { name: "View details L2" }).click();
+    await dialog.getByText("CANCELLED").waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "Cancel bill" }).count(), 0);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await o.go("Overview");
+    assert.equal(await metric("Sales today"), "₹2,000");
+    // The load is out, so its stock must come back first. The message is in Tamil.
+    await o.go("Sales & bills");
+    await page.getByRole("button", { name: "தமிழ்" }).click();
+    await page.getByRole("button", { name: "விவரம் L3" }).click();
+    await dialog.getByRole("button", { name: "பில்லை ரத்து செய்" }).click();
+    await o.fill("காரணம்", "தவறு");
+    await dialog.getByRole("button", { name: "சேமி" }).click();
+    await dialog.getByText("முதலில் திரும்பிய சரக்கை இந்த பில்லின் லோடுக்குப் பதிவு செய்யவும்").waitFor();
+    await dialog.getByRole("button", { name: "ரத்து", exact: true }).click();
+    await page.getByRole("button", { name: "English" }).click();
+    await o.go("Dispatch & stock");
+    await o.act("Receive returned stock");
+    await o.choose("Material", "Sand");
+    await o.fill("Quantity", "2");
+    await o.choose("Returned from load · optional", "L3");
+    await o.fill("Reason", "Customer refused");
+    await o.save();
+    assert.equal(shop.table("stock").Sand.quantity, 9000);
+    await o.go("Sales & bills");
+    await o.act("Cancel bill");
+    await o.choose("Bill", "L3");
+    await o.fill("Reason", "Customer refused");
+    await o.save();
+    await status("L3", "Cancelled");
+    await o.go("Overview");
+    assert.equal(await metric("Sales today"), "₹0");
+    assert.deepEqual(o.errors, []);
+  },
+  "the owner reverses a receipt from a closed day without counting the shortage twice": async () => {
+    const o = await person("reverser", "owner"),
+      { page, dialog } = o,
+      yesterday = businessDay(new Date(Date.now() - 86400000));
+    // ₹5,000 was typed for ₹500, and that day closed ₹4,500 short.
+    shop.put("days", yesterday, { status: "final", counted: 50000, expected: 500000, variance: -450000 });
+    const wrong = {
+      customer: "Buyer", amount: 500000, available: 500000, target: "", allocations: {}, mode: "Cash",
+      verified: true, book: "OLD", collector: o.who.uid, seq: 1, bankRef: "",
+    };
+    shop.put("receipts", "wrong-one", { ...wrong, serial: 7, day: yesterday });
+    await setup("book", { book: "BK-rev", collector: o.who.uid, start: 1, end: 9 });
+    const today = await shop.post(o.who, "receipt", { customer: "Buyer", amount: 10000, mode: "Cash", book: "BK-rev", serial: 1 });
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await o.go("Collections");
+    // A receipt from today has no close to correct for.
+    await page.getByRole("button", { name: "View details " + today.id }).click();
+    await dialog.getByRole("button", { name: "Reverse receipt" }).click();
+    const missing = "Missing cash already recorded at a day close (₹) · optional";
+    assert.equal(await dialog.getByText("already recorded at a day close").count(), 0);
+    await o.choose("Receipt", "wrong-one");
+    await o.fill(missing, "4500");
+    await o.fill("Reason", "Extra zero");
+    const before = shop.table("funds").drawer.balance;
+    await o.save();
+    assert.equal(shop.table("funds").drawer.balance, before - 50000);
+    assert.equal(shop.table("receipts")["wrong-one"].closedShort, 450000);
+    assert.equal(shop.table("receipts")[today.id].reversed, undefined);
+    await page.locator("tbody tr").filter({ hasText: "OLD-7" }).getByText("Reversed").waitFor();
+    await page.getByRole("button", { name: "View details wrong-one" }).click();
+    await dialog.getByText("REVERSED").waitFor();
+    assert.deepEqual(o.errors, []);
   },
 };
 await runChecks(checks);

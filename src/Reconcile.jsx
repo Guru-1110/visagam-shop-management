@@ -20,7 +20,7 @@ export function Reconcile({ data, actor, t, ta, queue }) {
   const devices = entries("devices").filter(
       (v) => v.active && v.expected !== false && v.submitted !== day,
     ),
-    digital = entries("receipts").filter((r) => !r.verified);
+    digital = entries("receipts").filter((r) => !r.verified && !r.reversed);
   const final = d.status === "final";
   const custody = final && d.custody ? d.custody : entries("funds");
   const expected =
@@ -81,7 +81,7 @@ export function Reconcile({ data, actor, t, ta, queue }) {
     </section>
   );
 }
-export function Statement({ row, table, data, t, ta, onClose }) {
+export function Statement({ row, table, data, t, ta, onClose, onReverse }) {
   const customer = table === "customers" ? row.id : row.customer;
   const receipt = table === "receipts";
   const loads = Object.values(data.loads).filter(
@@ -115,6 +115,9 @@ export function Statement({ row, table, data, t, ta, onClose }) {
               <span>{t("Received", "பெற்றது")}</span>
               <b>{rupees(row.amount)}</b>
             </div>
+            {row.reversed && (
+              <p className="void-mark">{t("REVERSED", "ரத்து செய்யப்பட்டது")}</p>
+            )}
             <p>
               {t("Collector", "வசூலித்தவர்")} · {personName(data, row.collector, ta)}
             </p>
@@ -124,7 +127,7 @@ export function Statement({ row, table, data, t, ta, onClose }) {
                 <b>{rupees(amt)}</b>
               </div>
             ))}
-            <p>
+            <p hidden={!!row.reversed}>
               {row.verified
                 ? t("Verified", "உறுதி செய்யப்பட்டது")
                 : t("Awaiting bank verification", "வங்கி சரிபார்ப்பு நிலுவை")}
@@ -136,6 +139,7 @@ export function Statement({ row, table, data, t, ta, onClose }) {
               <div className="print-line" key={l.id}>
                 <span>
                   {l.bill} · {l.material}
+                  {l.cancelled && " · " + t("Cancelled", "ரத்து")}
                   <br />
                   {l.site} · {t("Due by", "கெடு")} {l.dueDate}
                 </span>
@@ -150,6 +154,7 @@ export function Statement({ row, table, data, t, ta, onClose }) {
               <div className="print-line" key={p.id}>
                 <span>
                   {p.day} · {p.book}-{p.serial}
+                  {p.reversed && " · " + t("Reversed", "ரத்து")}
                 </span>
                 <b>{rupees(p.amount)}</b>
               </div>
@@ -162,6 +167,11 @@ export function Statement({ row, table, data, t, ta, onClose }) {
         )}
       </article>
       <div className="modal-foot">
+        {receipt && onReverse && !row.reversed && !row.refunded && (
+          <button className="button secondary" onClick={onReverse}>
+            {t("Reverse receipt", "ரசீதை ரத்து செய்")}
+          </button>
+        )}
         <button className="button primary" onClick={() => window.print()}>
           {t("Print / Save PDF", "அச்சிடு / PDF சேமி")}
         </button>

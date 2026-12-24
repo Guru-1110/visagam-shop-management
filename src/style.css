@@ -734,7 +734,8 @@ td {
 }
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* Without minmax a long choice widens its column past the edge of a phone. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 14px;
 }
 .form-grid label,
@@ -755,6 +756,10 @@ select {
   padding: 8px 9px;
   min-width: 0;
   color: var(--ink);
+}
+.access-form label:has([type="checkbox"]) {
+  flex-direction: row;
+  align-items: center;
 }
 .form-grid .check-field {
   align-items: flex-start;
@@ -1259,3 +1264,7 @@ select {
 .practice-guide summary { cursor: pointer; font-weight: 600; }
 .practice-guide li { margin-block: .5rem; line-height: 1.5; }
 .bill-total { flex-wrap: wrap; gap: .6rem; }
+
+.b-cancelled, .b-reversed, .b-returned { background: #eceeed; color: #505d5a; }
+.b-cancelled i, .b-reversed i, .b-returned i { background: #505d5a; }
+.void-mark { border: 2px solid #a3261c; color: #a3261c; padding: .4rem .8rem; margin: 1rem 0; text-align: center; font-weight: bold; letter-spacing: .08em; }

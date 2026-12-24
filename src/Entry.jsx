@@ -86,6 +86,9 @@ export function Entry({
   function update(key, value) {
     setValues((v) => {
       const next = { ...v, [key]: value };
+      if (key === "material" && action === "returnStock") next.load = "";
+      if (key === "ref" && action === "reverseReceipt")
+        next.closedShort = next.closedExtra = "";
       if (key === "material" && action === "sale") {
         next.unit = data.stock[value]?.unit || v.unit;
         next.rate = (data.stock[value]?.rate ?? 0) / 100;
@@ -120,7 +123,7 @@ export function Entry({
         action === "renameCustomer" ? { customer: initial.customer } : {};
       for (const field of fields) {
         if (
-          (field.show && !field.show(values)) ||
+          (field.show && !field.show(values, data)) ||
           (auto && field.key === "serial")
         )
           continue;
@@ -173,7 +176,8 @@ export function Entry({
       const result = await submit(
         action,
         p,
-        (["close", "count", "submitDevice"].includes(action) &&
+        // A correction belongs to the day that is still open.
+        (["close", "count", "submitDevice", "cancelBill", "reverseReceipt"].includes(action) &&
           data.settings.activeDay?.day &&
           data.days[data.settings.activeDay.day]?.status !== "final" &&
           data.settings.activeDay.day) ||
@@ -197,6 +201,22 @@ export function Entry({
               {t(
                 "Finalising locks the signed cash count. Record a reason for any outstanding slips, devices, or difference.",
                 "இறுதி பண எண்ணிக்கை பூட்டப்படும். நிலுவை சீட்டு, சாதனம் அல்லது பண வித்தியாசத்திற்கு காரணம் எழுதவும்.",
+              )}
+            </p>
+          )}
+          {action === "cancelBill" && (
+            <p className="callout">
+              {t(
+                "The customer will no longer owe for this bill. Money already paid on it stays as their advance.",
+                "வாடிக்கையாளர் இந்த பில்லுக்குப் பணம் தர வேண்டியதில்லை. ஏற்கெனவே செலுத்திய பணம் அவரது முன்பணமாக இருக்கும்.",
+              )}
+            </p>
+          )}
+          {action === "reverseReceipt" && (
+            <p className="callout">
+              {t(
+                "The amount goes back to the customer’s dues. Then record the correct payment as a new receipt.",
+                "தொகை வாடிக்கையாளர் நிலுவையில் மீண்டும் சேரும். பிறகு சரியான தொகையைப் புதிய ரசீதாகப் பதிவு செய்யவும்.",
               )}
             </p>
           )}
@@ -226,7 +246,7 @@ export function Entry({
             {fields
               .filter(
                 (f) =>
-                  (!f.show || f.show(values)) &&
+                  (!f.show || f.show(values, data)) &&
                   (!auto ||
                     (f.key !== "serial" &&
                       !(
@@ -237,7 +257,7 @@ export function Entry({
               )
               .map((f) => {
                 const { key, kind } = f,
-                  ls = labels[key],
+                  ls = f.label || labels[key],
                   list = f.source ? choices(f.source, data, actor, values, ta) : [];
                 return (
                   <label
@@ -370,7 +390,7 @@ export function Entry({
 // Contact details come from the private settings file, so they stay out of git.
 const shopAddress = (import.meta.env.VITE_SHOP_ADDRESS || "").split("\n").filter(Boolean),
   shopPhone = import.meta.env.VITE_SHOP_PHONE || "";
-export function PrintBill({ row, data, ta, onClose }) {
+export function PrintBill({ row, data, ta, onClose, onCancelBill }) {
   const t = (a, b) => (ta ? b : a);
   const lines = Object.values(data.loads).filter(x => x.bill === row.bill && x.customer === row.customer);
   const total = lines.reduce((sum, x) => sum + x.total, 0);
@@ -399,6 +419,7 @@ export function PrintBill({ row, data, ta, onClose }) {
             <time>{date}</time>
           </div>
         </header>
+        {row.cancelled && <p className="void-mark">{t("CANCELLED", "ரத்து செய்யப்பட்டது")}</p>}
         <section className="invoice-customer"><small>{t("Billed to", "வாடிக்கையாளர்")}</small>
           <strong>{data.customers[row.customer]?.name || row.customer}</strong>
         </section>
@@ -415,11 +436,16 @@ export function PrintBill({ row, data, ta, onClose }) {
           {delivery > 0 && <div><dt>{t("Delivery", "போக்குவரத்து")}</dt><dd>{rupees(delivery)}</dd></div>}
           {tax > 0 && <div><dt>{t("Tax", "வரி")}</dt><dd>{rupees(tax)}</dd></div>}
           <div><dt>{t("Bill total", "மொத்தம்")}</dt><dd>{rupees(total)}</dd></div>
-          <div><dt>{t("Amount settled", "செலுத்திய தொகை")}</dt><dd>{rupees(total - due)}</dd></div>
+          <div><dt>{t("Amount settled", "செலுத்திய தொகை")}</dt><dd>{rupees(row.cancelled ? 0 : total - due)}</dd></div>
           <div className="invoice-due"><dt>{t("Balance due", "நிலுவை")}</dt><dd>{rupees(due)}</dd></div>
         </dl>
       </article>
       <div className="modal-foot">
+        {onCancelBill && !row.cancelled && (
+          <button className="button secondary" onClick={onCancelBill}>
+            {t("Cancel bill", "பில்லை ரத்து செய்")}
+          </button>
+        )}
         <button className="button primary" onClick={() => window.print()}>
           {t("Print / Save PDF", "அச்சிடு / PDF சேமி")}
           <ArrowRight size={16} />

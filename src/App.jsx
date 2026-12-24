@@ -40,7 +40,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { businessDay, roles } from "../functions/ledger.js";
+import { businessDay, collectedOn, roles, salesOn } from "../functions/ledger.js";
 import {
   snapshot,
   subscribe,
@@ -56,7 +56,7 @@ import {
   freeShared,
   sharedSite,
 } from "./store.js";
-import { forms, optionsTa, refill } from "./forms.js";
+import { choices, forms, optionsTa, refill } from "./forms.js";
 import { nameReasons, say } from "./messages.js";
 import { deviceName, personName, roleName, withNames } from "./names.js";
 import { Entry, Modal, PrintBill, rupees } from "./Entry.jsx";
@@ -80,6 +80,7 @@ const menus = {
     "reserveCredit",
     "releaseCredit",
     "writeoff",
+    "cancelBill",
   ],
   collections: [
     "receipt",
@@ -88,6 +89,7 @@ const menus = {
     "verify",
     "payout",
     "refund",
+    "reverseReceipt",
     "book",
     "markBook",
     "voidSlip",
@@ -242,6 +244,8 @@ function Badge({ value, ta }) {
     Due: "நிலுவை",
     Delivered: "விநியோகம்",
     Dispatched: "வழியில்",
+    Returned: "திரும்பியது",
+    Reversed: "ரத்து",
     Verified: "சரிபார்த்தது",
     Pending: "காத்திருப்பு",
     Open: "திறந்துள்ளது",
@@ -280,18 +284,12 @@ function Dashboard({ data, ta, t, go, act, actor }) {
   );
   const trend = days.map((day) => ({
     day,
-    sale: sum(
-      loads.filter((x) => x.day === day),
-      "total",
-    ),
-    paid: sum(
-      receipts.filter((x) => x.day === day),
-      "amount",
-    ),
+    sale: salesOn(data, day),
+    paid: collectedOn(data, day),
   }));
   const max = Math.max(100, ...trend.flatMap((x) => [x.sale, x.paid]));
-  const todays = loads.filter((x) => x.day === today),
-    col = receipts.filter((x) => x.day === today),
+  const todays = loads.filter((x) => x.day === today && !x.cancelled),
+    col = receipts.filter((x) => x.day === today && !x.reversed),
     dispatch = trips.filter((x) => x.day === today);
   return (
     <>
@@ -316,14 +314,14 @@ function Dashboard({ data, ta, t, go, act, actor }) {
       <section className="metrics">
         <Card
           label={t("Sales today", "இன்றைய விற்பனை")}
-          value={rupees(sum(todays, "total"))}
+          value={rupees(salesOn(data, today))}
           detail={todays.length + " " + t("billed loads", "பில் செய்த லோடுகள்")}
           icon={FileText}
           tint="peach"
         />
         <Card
           label={t("Collected today", "இன்றைய வசூல்")}
-          value={rupees(sum(col, "amount"))}
+          value={rupees(collectedOn(data, today))}
           detail={
             col.length + " " + t("verified receipts", "உறுதி செய்த ரசீதுகள்")
           }
@@ -456,8 +454,8 @@ function Dashboard({ data, ta, t, go, act, actor }) {
                   }
                 >
                   <div className="bars">
-                    <div style={{ height: (v.sale / max) * 100 + "%" }} />
-                    <div style={{ height: (v.paid / max) * 100 + "%" }} />
+                    <div style={{ height: (Math.max(0, v.sale) / max) * 100 + "%" }} />
+                    <div style={{ height: (Math.max(0, v.paid) / max) * 100 + "%" }} />
                   </div>
                   <small>
                     {period === 7
@@ -501,7 +499,15 @@ function columns(table, data, ta) {
         (r) => (
           <Badge
             ta={ta}
-            value={r.due === 0 ? "Paid" : r.due < r.total ? "Partial" : "Due"}
+            value={
+              r.cancelled
+                ? "Cancelled"
+                : r.due === 0
+                  ? "Paid"
+                  : r.due < r.total
+                    ? "Partial"
+                    : "Due"
+            }
           />
         ),
       ],
@@ -549,7 +555,12 @@ function columns(table, data, ta) {
       [
         "Status",
         "நிலை",
-        (r) => <Badge value={r.verified ? "Verified" : "Pending"} ta={ta} />,
+        (r) => (
+          <Badge
+            value={r.reversed ? "Reversed" : r.verified ? "Verified" : "Pending"}
+            ta={ta}
+          />
+        ),
       ],
     ],
     funds: [
@@ -639,7 +650,9 @@ function columns(table, data, ta) {
               "amount",
             ) +
               sum(
-                Object.values(data.jobs).filter((x) => x.vehicle === r.id),
+                Object.values(data.jobs).filter(
+                  (x) => x.vehicle === r.id && !x.cancelled,
+                ),
                 "amount",
               ) -
               sum(
@@ -760,6 +773,12 @@ function columns(table, data, ta) {
     ])
   );
 }
+// The "Cancel bill" list has one line per bill, held by the first of its loads.
+const firstLoad = (data, row) =>
+  choices("bills", data, {}).find(([id]) => {
+    const l = data.loads[id];
+    return l.bill === row.bill && l.customer === row.customer;
+  })?.[0];
 function idleDays(data, vehicle) {
   let idle = 0;
   for (let n = 0; n < 30; n++) {
@@ -769,7 +788,7 @@ function idleDays(data, vehicle) {
         (x) => x.vehicle === vehicle && x.day === day,
       ) &&
       !Object.values(data.jobs).some(
-        (x) => x.vehicle === vehicle && x.day === day,
+        (x) => x.vehicle === vehicle && x.day === day && !x.cancelled,
       ) &&
       !Object.values(data.hires).some(
         (x) =>
@@ -1449,6 +1468,11 @@ export default function App() {
             t={t}
             ta={ta}
             data={data}
+            onReverse={
+              actor.role === "owner"
+                ? () => act("reverseReceipt", { initial: { ref: modal.row.id } })
+                : null
+            }
             onClose={() => A(null)}
           />
         ) : modal.id === "import" ? (
@@ -1458,6 +1482,11 @@ export default function App() {
             row={modal.row}
             data={data}
             ta={ta}
+            onCancelBill={
+              actor.role === "owner"
+                ? () => act("cancelBill", { initial: { ref: firstLoad(data, modal.row) } })
+                : null
+            }
             onClose={() => A(null)}
           />
         ) : modal.id === "backup" ? (

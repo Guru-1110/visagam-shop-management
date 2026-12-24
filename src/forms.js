@@ -1,3 +1,4 @@
+import { closedDifference } from "../functions/ledger.js";
 import { deviceName, personName, withNames } from "./names.js";
 // Labels are shared by the forms, tables and receipt print view.
 export const labels = {
@@ -73,6 +74,14 @@ export const labels = {
     "ஏற்கெனவே பண எண்ணிக்கையில் உள்ளது",
   ],
   costType: ["Vehicle expense type", "வாகன செலவு வகை"],
+  closedShort: [
+    "Missing cash already recorded at a day close (₹)",
+    "நாள் முடிவில் ஏற்கெனவே பதிவான பணக் குறைவு (₹)",
+  ],
+  closedExtra: [
+    "Extra cash already recorded at a day close (₹)",
+    "நாள் முடிவில் ஏற்கெனவே பதிவான கூடுதல் பணம் (₹)",
+  ],
 };
 const f = (key, kind = "text", source, optional = false, show) => ({
   key,
@@ -115,6 +124,16 @@ const routeIn = (p) => p.route !== "Godown → customer",
   outside = "+outside",
   added = "+new";
 export const typedChoices = [outside, added];
+// Shown only when a close since the receipt recorded a cash difference.
+const closeHas = (side) => (p, data) => {
+  const r = data.receipts[p.ref];
+  return (
+    r?.mode === "Cash" &&
+    closedDifference(Object.values(data.days), Object.values(data.receipts), r)[side] > 0
+  );
+};
+const billLabel = ["Bill", "பில்"],
+  receiptLabel = ["Receipt", "ரசீது"];
 export const forms = {
   renameCustomer: [
     ["Edit customer name", "வாடிக்கையாளர் பெயரை மாற்று"],
@@ -218,6 +237,19 @@ export const forms = {
     ["Write off balance", "நிலுவை தள்ளுபடி"],
     [s("ref", "openLoads"), cash("amount"), reason],
   ],
+  cancelBill: [
+    ["Cancel bill", "பில்லை ரத்து செய்"],
+    [{ ...pick("ref", "bills"), label: billLabel }, reason],
+  ],
+  reverseReceipt: [
+    ["Reverse receipt", "ரசீதை ரத்து செய்"],
+    [
+      { ...pick("ref", "reversible"), label: receiptLabel },
+      reason,
+      cash("closedShort", true, closeHas("short")),
+      cash("closedExtra", true, closeHas("extra")),
+    ],
+  ],
   count: [["Count drawer", "கல்லா பணம் எண்ணு"], [cash("amount")]],
   submitDevice: [["Finish device day", "சாதன நாள் முடிவு"], []],
   close: [["Finalise day", "நாளை முடி"], [txt("reason", true)]],
@@ -244,7 +276,12 @@ export const forms = {
   ],
   returnStock: [
     ["Receive returned stock", "திரும்பிய சரக்கு"],
-    [mat, q(), reason],
+    [
+      mat,
+      q(),
+      { ...s("load", "sentLoads", true), label: ["Returned from load", "திரும்பிய லோடு"] },
+      reason,
+    ],
   ],
   reserveStock: [
     ["Reserve stock", "இருப்பு ஒதுக்கு"],
@@ -472,6 +509,26 @@ export function choices(source, data, a, p = {}, ta = false) {
           ].filter(Boolean).join(" · "),
         ]),
   };
+  const customer = (x) => data.customers[x.customer]?.name || x.customer,
+    amount = (v) => "₹" + (v / 100).toLocaleString("en-IN"),
+    newest = (rows) => rows.sort((x, y) => y.day.localeCompare(x.day));
+  named.bills = () => {
+    const bills = new Map();
+    for (const l of newest(vals("loads").filter((x) => !x.cancelled))) {
+      const k = l.bill + "|" + l.customer,
+        b = bills.get(k) || { ...l, total: 0 };
+      bills.set(k, { ...b, total: b.total + l.total });
+    }
+    return [...bills.values()].map((b) => [
+      b.id,
+      [b.bill, customer(b), amount(b.total), b.day].join(" · "),
+    ]);
+  };
+  named.reversible = () =>
+    newest(vals("receipts").filter((x) => !x.reversed && !x.refunded)).map((r) => [
+      r.id,
+      [r.book + "-" + r.serial, customer(r), amount(r.amount), r.day].join(" · "),
+    ]);
   if (named[source]) return named[source]();
   const map = {
     myBooks: () =>
@@ -495,7 +552,7 @@ export function choices(source, data, a, p = {}, ta = false) {
           x.device === a.device &&
           (!p.material || x.material === p.material),
       ),
-    unverified: () => vals("receipts").filter((x) => !x.verified),
+    unverified: () => vals("receipts").filter((x) => !x.verified && !x.reversed),
     advances: () =>
       vals("receipts").filter((x) => x.verified && x.available > 0),
     openLoads: () => vals("loads").filter((x) => x.due > 0),
@@ -503,8 +560,15 @@ export function choices(source, data, a, p = {}, ta = false) {
     failedMessages: () => vals("messages").filter((x) => x.status === "failed"),
     jcbs: () => vals("vehicles").filter((x) => x.kind === "JCB"),
   };
-  if (source === "loads" || source === "openLoads") {
-    const loads = source === "openLoads" ? map.openLoads() : vals("loads");
+  if (["loads", "openLoads", "sentLoads"].includes(source)) {
+    const loads =
+      source === "openLoads"
+        ? map.openLoads()
+        : source === "sentLoads"
+          ? vals("loads").filter(
+              (x) => x.material === p.material && (x.dispatched || 0) > (x.returned || 0),
+            )
+          : vals("loads").filter((x) => !x.cancelled);
     return loads
       .filter(x => !p.customer || x.customer === p.customer)
       .map(x => [x.id, [x.bill, data.customers[x.customer]?.name || x.customer,

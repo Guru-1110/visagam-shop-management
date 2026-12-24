@@ -1290,7 +1290,7 @@ export async function post(db, e, actor, now = Date.now()) {
       );
       assert(
         lines.every((l) => sentOut(l) === 0),
-        "Record the returned stock for this bill first",
+        "Record the returned stock against this bill’s load first",
       );
       const ids = lines.map((l) => l.id);
       for (const l of lines) {
