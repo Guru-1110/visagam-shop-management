@@ -148,7 +148,10 @@ Deno.serve(async (req) => {
             data[t][row.id] = row;
           }
         }
-        if (actor.role === "driver")
+        if (actor.role === "driver") {
+          // The app hides the trips page until it knows the shop has reached that stage.
+          const { stage } = (await get("settings", "shop")) || {};
+          data.settings.shop = { id: "shop", stage };
           for (const trip of Object.values(data.trips)) {
             if (!trip.load) continue;
             const load = await get("loads", trip.load);
@@ -171,6 +174,7 @@ Deno.serve(async (req) => {
               if (c) data.customers[c.id] = { id: c.id, name: c.name };
             }
           }
+        }
         out = { actor, data };
       } else if (method === "backup") {
         if (actor.role !== "owner") deny();

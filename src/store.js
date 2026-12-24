@@ -300,6 +300,8 @@ export async function submit(type, p, day = businessDay(), attachment = null) {
     id,
     type,
     p,
+    // Tells the server that names were chosen from lists. Entries saved by older apps have no format.
+    format: 2,
     day,
     shop: a.shop,
     uid: a.uid,

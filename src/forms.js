@@ -1,3 +1,4 @@
+import { deviceName, personName, withNames } from "./names.js";
 // Labels are shared by the forms, tables and receipt print view.
 export const labels = {
   displayName: ["Customer name", "வாடிக்கையாளர் பெயர்"],
@@ -39,6 +40,8 @@ export const labels = {
   forDevice: ["Designated device", "சாதனம்"],
   vehicle: ["Vehicle", "வாகனம்"],
   driver: ["Driver", "ஓட்டுநர்"],
+  outsideDriver: ["Outside driver’s name", "வெளி ஓட்டுநர் பெயர்"],
+  newSupplier: ["New supplier’s name", "புதிய வழங்குநர் பெயர்"],
   route: ["Route", "வழி"],
   supplier: ["Supplier", "வழங்குநர்"],
   cost: ["Purchase cost (₹)", "கொள்முதல் செலவு (₹)"],
@@ -84,6 +87,8 @@ const n = (k) => f(k, "number"),
     f("quantity", "quantity", null, optional, show),
   s = (k, source, optional = false, show) =>
     f(k, "select", source, optional, show),
+  // Starts empty, so nobody is paid or sent out by an unnoticed first choice.
+  pick = (k, source, show) => ({ ...s(k, source, false, show), blank: true }),
   txt = (k, optional = false, show) => f(k, "text", null, optional, show),
   dt = (k, optional = false) => f(k, "date", null, optional),
   ck = (k) => f(k, "check"),
@@ -104,7 +109,12 @@ const cc = s("customer", "customers"),
   bk = s("book", "myBooks"),
   receiptFields = [bk, n("serial")];
 const routeIn = (p) => p.route !== "Godown → customer",
-  routeOut = (p) => p.route !== "Quarry → godown";
+  routeOut = (p) => p.route !== "Quarry → godown",
+  kindIs = (...kinds) => (p) => kinds.includes(p.kind),
+  // Choices in a list that open a box for typing a name.
+  outside = "+outside",
+  added = "+new";
+export const typedChoices = [outside, added];
 export const forms = {
   renameCustomer: [
     ["Edit customer name", "வாடிக்கையாளர் பெயரை மாற்று"],
@@ -162,7 +172,10 @@ export const forms = {
     ["Record payout", "செலவு பதிவு"],
     [
       s("kind", ["Wages", "Supplier", "Fuel", "Expense"]),
-      txt("subject"),
+      pick("subject", "workers", kindIs("Wages")),
+      pick("subject", "suppliers", kindIs("Supplier")),
+      txt("subject", false, kindIs("Fuel", "Expense")),
+      txt("newSupplier", false, (p) => p.kind === "Supplier" && p.subject === added),
       cash("amount"),
       txt("note", true),
     ],
@@ -251,11 +264,13 @@ export const forms = {
       txt("ref"),
       s("route", ["Godown → customer", "Quarry → godown", "Quarry → customer"]),
       v,
-      txt("driver"),
+      pick("driver", "drivers"),
+      txt("outsideDriver", false, (p) => p.driver === outside),
       mat,
       q(),
       s("load", "loads", false, routeOut),
-      txt("supplier", false, routeIn),
+      pick("supplier", "suppliers", routeIn),
+      txt("newSupplier", false, (p) => routeIn(p) && p.supplier === added),
       cash("cost", true, routeIn),
       cash("freight", true, routeIn),
       s("reserve", "myStock", true),
@@ -345,7 +360,12 @@ export const forms = {
         "Godown stock",
       ]),
       txt("ref"),
-      txt("subject", false, (p) => p.kind !== "Drawer"),
+      pick("subject", "staffDrivers", kindIs("Driver cash")),
+      pick("subject", "customers", kindIs("Customer due")),
+      pick("subject", "suppliers", kindIs("Supplier due")),
+      txt("newSupplier", false, (p) => p.kind === "Supplier due" && p.subject === added),
+      pick("subject", "workers", kindIs("Unpaid wage")),
+      pick("subject", "stock", kindIs("Godown stock")),
       cash("amount", false, (p) => p.kind !== "Godown stock"),
       q(false, (p) => p.kind === "Godown stock"),
       f("dueDate", "date", null, false, (p) => p.kind === "Customer due"),
@@ -408,10 +428,51 @@ export const optionsTa = {
   piece: "எண்ணிக்கை",
   Maintenance: "பராமரிப்பு",
   "Outside transport": "வெளி வாகனம்",
+  "Outside driver": "வெளி ஓட்டுநர்",
+  "Add new supplier": "புதிய வழங்குநரைச் சேர்",
 };
-export function choices(source, data, a, p = {}) {
+// Turns a saved entry back into form values, without the name that was not recognised.
+export function refill(type, p) {
+  const values = {};
+  for (const { key, kind } of forms[type][1])
+    if (p[key] != null && !["driver", "subject", "supplier", "reserve"].includes(key))
+      values[key] =
+        kind === "money" ? p[key] / 100 : kind === "quantity" ? p[key] / 1000 : p[key];
+  return values;
+}
+export function choices(source, data, a, p = {}, ta = false) {
   if (Array.isArray(source)) return source.map((v) => [v, v]);
   const vals = (t) => Object.values(data[t] || {});
+  const people = (rows) => rows.map((x) => [x.id, personName(data, x.id, ta)]);
+  const drivers = () => people(vals("members").filter((x) => x.role === "driver" && x.active));
+  const named = {
+    members: () => people(vals("members")),
+    staffDrivers: drivers,
+    drivers: () => [...drivers(), [outside, "Outside driver"]],
+    custody: () => people(vals("funds").filter((x) => x.id !== "drawer" && x.balance > 0)),
+    devices: () =>
+      vals("devices").map((x) => [
+        x.id,
+        deviceName(data, x.id, ta) + " · " + personName(data, x.uid, ta),
+      ]),
+    suppliers: () => [
+      ...vals("suppliers").map((x) => [x.id, x.id]),
+      ...(a.role === "owner" ? [[added, "Add new supplier"]] : []),
+    ],
+    openReviews: () =>
+      vals("reviews")
+        .filter((x) => x.status === "open")
+        .map((x) => [
+          x.id,
+          [
+            forms[x.type]?.[0][ta ? 1 : 0] || x.type,
+            x.day,
+            withNames(data, x.p?.subject || x.p?.driver || x.p?.customer || "", ta),
+            x.id.slice(-4),
+          ].filter(Boolean).join(" · "),
+        ]),
+  };
+  if (named[source]) return named[source]();
   const map = {
     myBooks: () =>
       vals("books").filter(
@@ -420,8 +481,6 @@ export function choices(source, data, a, p = {}) {
           (!x.issuingDevice || x.issuingDevice === a.device) &&
           x.last < x.end,
       ),
-    custody: () =>
-      vals("funds").filter((x) => x.id !== "drawer" && x.balance > 0),
     myCredit: () =>
       vals("reservations").filter(
         (x) =>
@@ -441,7 +500,6 @@ export function choices(source, data, a, p = {}) {
       vals("receipts").filter((x) => x.verified && x.available > 0),
     openLoads: () => vals("loads").filter((x) => x.due > 0),
     outTrips: () => vals("trips").filter((x) => x.status === "Dispatched"),
-    openReviews: () => vals("reviews").filter((x) => x.status === "open"),
     failedMessages: () => vals("messages").filter((x) => x.status === "failed"),
     jcbs: () => vals("vehicles").filter((x) => x.kind === "JCB"),
   };

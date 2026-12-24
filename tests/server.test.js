@@ -139,3 +139,8 @@ test("entries saved on phones before the update still sync, and unknown names go
   const again = await shop.post(owner, "trip", load("D2", { outsideDriver: "Raju", supplier: "Blue Quarry" }), { format: 2 });
   assert.equal(again.body.status, "posted");
 });
+test("a driver receives the shop's stage, so their app shows the trips page", async (t) => {
+  const { shop, driver } = await open(t);
+  shop.put("settings", "activeDay", { day: "2026-12-01" });
+  assert.deepEqual((await shop.view(driver)).settings, { shop: { id: "shop", stage: "2" } });
+});

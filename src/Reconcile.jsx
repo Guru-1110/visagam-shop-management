@@ -3,7 +3,8 @@ import { ClipboardCheck, Download, FileUp } from "lucide-react";
 import { businessDay } from "../functions/ledger.js";
 import { Modal, rupees } from "./Entry.jsx";
 import { submit } from "./store.js";
-export function Reconcile({ data, actor, t, queue }) {
+import { deviceName, personName } from "./names.js";
+export function Reconcile({ data, actor, t, ta, queue }) {
   const day = data.settings.activeDay?.day || businessDay(),
     d = data.days[day] || {},
     counted = d.counted != null;
@@ -61,7 +62,9 @@ export function Reconcile({ data, actor, t, queue }) {
           [t("Missing slip numbers", "விடுபட்ட ரசீதுகள்"), (final ? d.gaps || [] : gap).join(", ") || "—"],
           [
             t("Devices yet to finish", "முடிக்காத சாதனங்கள்"),
-            (final ? d.missingDevices || [] : devices.map((v) => v.id)).join(", ") || "—",
+            (final ? d.missingDevices || [] : devices.map((v) => v.id))
+              .map((id) => deviceName(data, id, ta))
+              .join(", ") || "—",
           ],
           [
             t("Unverified bank receipts", "சரிபார்க்காத வங்கி வரவு"),
@@ -78,7 +81,7 @@ export function Reconcile({ data, actor, t, queue }) {
     </section>
   );
 }
-export function Statement({ row, table, data, t, onClose }) {
+export function Statement({ row, table, data, t, ta, onClose }) {
   const customer = table === "customers" ? row.id : row.customer;
   const receipt = table === "receipts";
   const loads = Object.values(data.loads).filter(
@@ -113,7 +116,7 @@ export function Statement({ row, table, data, t, onClose }) {
               <b>{rupees(row.amount)}</b>
             </div>
             <p>
-              {t("Collector", "வசூலித்தவர்")} · {row.collector}
+              {t("Collector", "வசூலித்தவர்")} · {personName(data, row.collector, ta)}
             </p>
             {Object.entries(row.allocations).map(([id, amt]) => (
               <div className="print-line" key={id}>

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X, Check, ArrowRight } from "lucide-react";
 import { businessDay } from "../functions/ledger.js";
-import { forms, labels, optionsTa, choices } from "./forms.js";
+import { forms, labels, optionsTa, choices, typedChoices } from "./forms.js";
+import { say } from "./messages.js";
 import { submit, nextReceipt, freeShared } from "./store.js";
 export const rupees = (v) =>
   new Intl.NumberFormat("en-IN", {
@@ -57,7 +58,7 @@ export function Entry({
       if (v[field.key] != null) continue;
       const { key, kind, source, optional } = field;
       if (kind === "select" && !optional)
-        v[key] = choices(source, data, actor, v)[0]?.[0] || "";
+        v[key] = field.blank ? "" : choices(source, data, actor, v)[0]?.[0] || "";
       else if (kind === "date" && !optional) v[key] = businessDay();
       else if (kind === "check") v[key] = false;
       else v[key] = "";
@@ -89,6 +90,7 @@ export function Entry({
         next.unit = data.stock[value]?.unit || v.unit;
         next.rate = (data.stock[value]?.rate ?? 0) / 100;
       }
+      if (key === "kind" && "subject" in v) next.subject = "";
       if (key === "collector") next.forDevice = "";
       if (key === "book") next.serial = (data.books[value]?.last || 0) + 1;
       if (key === "customer") {
@@ -137,6 +139,9 @@ export function Entry({
                 : n;
         } else p[key] = kind === "check" ? !!val : String(val ?? "").trim();
       }
+      // "Outside driver" and "Add new supplier" are sent as the name typed for them.
+      for (const key of ["driver", "supplier", "subject"])
+        if (typedChoices.includes(p[key])) delete p[key];
       if (action === "sale") {
         if (!p.customer) throw Error(t("Enter the customer’s name", "வாடிக்கையாளர் பெயரை உள்ளிடவும்"));
         const match = Object.values(data.customers).find(
@@ -178,7 +183,7 @@ export function Entry({
       onSaved(result);
       onClose();
     } catch (e) {
-      setError(e.message);
+      setError(say(e.message, ta));
     } finally {
       setBusy(false);
     }
@@ -233,7 +238,7 @@ export function Entry({
               .map((f) => {
                 const { key, kind } = f,
                   ls = labels[key],
-                  list = f.source ? choices(f.source, data, actor, values) : [];
+                  list = f.source ? choices(f.source, data, actor, values, ta) : [];
                 return (
                   <label
                     className={kind === "check" ? "check-field" : ""}

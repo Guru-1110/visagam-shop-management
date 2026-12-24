@@ -1,98 +1,23 @@
-// Checks the shared (signed-in) app in a real browser with no signal. The build
-// talks to a stand-in Supabase on this computer and never to the live project.
-import { chromium } from "playwright-core";
-import { build } from "vite";
-import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
-import { tmpdir } from "node:os";
+// Checks that the ledger opens and entries post exactly once when a phone loses its signal.
 import assert from "node:assert/strict";
-import { cacheBuild } from "./precache.mjs";
-import { fakeSupabase } from "../tests/support/fake-supabase.mjs";
+import {
+  overview,
+  phone as openPhone,
+  runChecks,
+  setup,
+  shop,
+  signInForm,
+} from "../tests/support/shop-app.mjs";
 
-const shop = await fakeSupabase();
-const root = await mkdtemp(join(tmpdir(), "visagam-offline-"));
-process.env.VITE_SUPABASE_URL = shop.url;
-process.env.VITE_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_local";
-process.env.VITE_SHOP_ID = "visagam";
-await build({
-  mode: "offline-check",
-  // This folder has no .env files, so the live settings cannot be picked up.
-  envDir: resolve("tests/support"),
-  logLevel: "warn",
-  build: { outDir: root, emptyOutDir: true },
-});
-await cacheBuild(root);
-const types = {
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".png": "image/png",
-  ".webmanifest": "application/manifest+json",
-};
-const site = createServer(async (req, res) => {
-  const { pathname } = new URL(req.url, "http://localhost");
-  try {
-    const path = resolve(root, "." + (pathname === "/" ? "/index.html" : pathname));
-    if (!path.startsWith(root)) throw Error();
-    const file = await readFile(path);
-    res.setHeader("content-type", types[extname(path)] || "application/octet-stream");
-    res.end(file);
-  } catch {
-    res.writeHead(404).end();
-  }
-});
-await new Promise((ok) => site.listen(0, "127.0.0.1", ok));
-const address = "http://127.0.0.1:" + site.address().port;
-
-const owner = shop.addUser("owner@example.test", { role: "owner" });
-shop.put("settings", "shop", { scope: "Pilot", stage: "2" });
-const setup = async (type, p) => {
-  const { status, body } = await shop.post(owner, type, p);
-  assert.equal(status, 200, type + ": " + body.error);
-};
 await setup("customer", { customer: "Buyer", limit: 10000000 });
-
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM_PATH || undefined,
-  headless: true,
-});
-const overview = (page) => page.getByRole("heading", { name: "Daily overview" });
-const signInForm = (page) => page.getByLabel("Password");
-
-// A counter phone that has signed in, been approved and opened the ledger once.
-async function phone(name, { clock = false } = {}) {
-  const email = name + "@example.test",
-    who = shop.addUser(email, { role: "cashier" }, null);
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  await ctx.addInitScript(() => {
-    navigator.storage.persist = async () => (window.keptStorage = true);
+// A counter phone with its own receipt book.
+async function phone(name, options) {
+  const self = await openPhone(name, {
+    ...options,
+    approved: (who) =>
+      setup("book", { book: "BK-" + name, collector: who.uid, start: 1, end: 50 }),
   });
-  const self = { who, ctx, errors: [] };
-  self.open = async () => {
-    await self.page?.close();
-    self.page = await ctx.newPage();
-    self.page.on("pageerror", (e) => self.errors.push(e.message));
-    if (clock) await self.page.clock.install();
-    await self.page.goto(address);
-    return self.page;
-  };
-  self.signIn = async () => {
-    await self.page.getByLabel("Email").fill(email);
-    await signInForm(self.page).fill("practice-only");
-    await self.page.getByRole("button", { name: "Sign in" }).click();
-  };
-  // One hour passes on both sides.
-  self.expire = async () => {
-    shop.expireTokens(who.uid);
-    await self.page.evaluate(() => {
-      for (const key of Object.keys(localStorage))
-        if (key.endsWith("-auth-token")) {
-          const saved = JSON.parse(localStorage[key]);
-          localStorage[key] = JSON.stringify({ ...saved, expires_at: 1 });
-        }
-    });
-  };
+  const { who } = self;
   self.pay = async (rupees) => {
     const dialog = self.page.getByRole("dialog");
     await self.page.getByRole("button", { name: "Record payment", exact: true }).first().click();
@@ -117,20 +42,6 @@ async function phone(name, { clock = false } = {}) {
     );
     await self.page.getByText("device entries awaiting").waitFor({ state: "hidden", timeout: 5000 });
   };
-  await self.open();
-  await self.signIn();
-  await self.page.getByText("Device ID").waitFor();
-  who.device = await self.page.evaluate(
-    (uid) => localStorage.getItem("visagam-device-" + uid),
-    who.uid,
-  );
-  shop.approve(who.uid, who.device);
-  await setup("book", { book: "BK-" + name, collector: who.uid, start: 1, end: 50 });
-  await self.page.getByRole("button", { name: "Check access" }).click();
-  await overview(self.page).waitFor();
-  await self.page.evaluate(() => navigator.serviceWorker.ready);
-  self.page.setDefaultTimeout(8000);
-  ctx.setDefaultTimeout(8000);
   return self;
 }
 
@@ -214,25 +125,4 @@ const checks = {
     await p.postedOnce(40000);
   },
 };
-let failed = 0;
-try {
-  const only = process.argv[2];
-  await Promise.all(
-    Object.entries(checks)
-      .filter(([name]) => !only || name.includes(only))
-      .map(async ([name, run]) => {
-        try {
-          await run();
-          console.log("PASS  " + name);
-        } catch (e) {
-          failed++;
-          console.log("FAIL  " + name + "\n      " + e.message.split("\n").slice(0, 4).join("\n      "));
-        }
-      }),
-  );
-} finally {
-  await browser.close();
-  await Promise.all([shop.close(), new Promise((ok) => site.close(ok))]);
-  await rm(root, { recursive: true, force: true });
-}
-if (failed) process.exitCode = 1;
+await runChecks(checks);

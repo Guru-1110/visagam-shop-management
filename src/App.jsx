@@ -56,8 +56,9 @@ import {
   freeShared,
   sharedSite,
 } from "./store.js";
-import { forms, optionsTa } from "./forms.js";
-import { say } from "./messages.js";
+import { forms, optionsTa, refill } from "./forms.js";
+import { nameReasons, say } from "./messages.js";
+import { deviceName, personName, roleName, withNames } from "./names.js";
 import { Entry, Modal, PrintBill, rupees } from "./Entry.jsx";
 import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
 import "./style.css";
@@ -478,7 +479,11 @@ function columns(table, data, ta) {
   const M = rupees,
     Q = (x) => (x || 0) / 1000,
     D = (x) => dateLabel(x, ta),
-    key = (r) => r.id;
+    key = (r) => r.id,
+    P = (id) => personName(data, id, ta),
+    V = (id) => deviceName(data, id, ta),
+    yes = (on) => (on ? (ta ? "ஆம்" : "Yes") : ta ? "இல்லை" : "No"),
+    entry = (type) => forms[type]?.[0][ta ? 1 : 0] || type;
   const fields = {
     loads: [
       ["Bill / load", "பில் / லோடு", (r) => r.bill + " · " + r.id],
@@ -539,7 +544,7 @@ function columns(table, data, ta) {
       ],
       ["Received", "வரவு", (r) => M(r.amount)],
       ["Unapplied", "ஒதுக்காத வரவு", (r) => M(r.available)],
-      ["Collector", "வசூலித்தவர்", (r) => r.collector],
+      ["Collector", "வசூலித்தவர்", (r) => P(r.collector)],
       ["Method", "முறை", (r) => r.mode],
       [
         "Status",
@@ -548,7 +553,7 @@ function columns(table, data, ta) {
       ],
     ],
     funds: [
-      ["Cash held by", "பணம் வைத்திருப்பவர்", key],
+      ["Cash held by", "பணம் வைத்திருப்பவர்", (r) => P(r.id)],
       ["Balance", "இருப்பு", (r) => M(r.balance)],
     ],
     trips: [
@@ -556,7 +561,12 @@ function columns(table, data, ta) {
       [
         "Vehicle / driver",
         "வாகனம் / ஓட்டுநர்",
-        (r) => r.vehicle + " · " + r.driver,
+        (r) =>
+          r.vehicle +
+          " · " +
+          (r.outsideDriver
+            ? r.outsideDriver + (ta ? " (வெளி)" : " (outside)")
+            : P(r.driver)),
       ],
       ["Route", "வழி", (r) => (ta ? optionsTa[r.route] : r.route)],
       [
@@ -647,7 +657,7 @@ function columns(table, data, ta) {
     ],
     books: [
       ["Book", "புத்தகம்", key],
-      ["Collector", "வசூலிப்பவர்", (r) => r.collector],
+      ["Collector", "வசூலிப்பவர்", (r) => P(r.collector)],
       ["Range", "வரம்பு", (r) => r.start + "–" + r.end],
       ["Last used", "கடைசி ரசீது", (r) => r.last],
       [
@@ -671,9 +681,27 @@ function columns(table, data, ta) {
       ["Exceptions", "விதிவிலக்குகள்", (r) => r.reason || "—"],
     ],
     events: [
-      ["Entry", "பதிவு", (r) => forms[r.type]?.[ta ? 1 : 0] || r.type],
+      ["Entry", "பதிவு", (r) => entry(r.type)],
       ["Date", "தேதி", (r) => D(r.day)],
-      ["By", "பதிவாளர்", (r) => r.uid],
+      ["By", "பதிவாளர்", (r) => P(r.uid)],
+      ["Status", "நிலை", (r) => r.status],
+    ],
+    members: [
+      ["Name", "பெயர்", (r) => P(r.id)],
+      ["Role", "பொறுப்பு", (r) => roleName(r.role, ta)],
+      ["Active", "செயலில்", (r) => yes(r.active)],
+    ],
+    devices: [
+      ["Device", "சாதனம்", (r) => V(r.id)],
+      ["Used by", "பயன்படுத்துபவர்", (r) => P(r.uid)],
+      ["Active", "செயலில்", (r) => yes(r.active)],
+      ["Day finished", "முடித்த நாள்", (r) => D(r.submitted)],
+    ],
+    reviews: [
+      ["Entry", "பதிவு", (r) => entry(r.type)],
+      ["Date", "தேதி", (r) => D(r.day)],
+      ["By", "பதிவாளர்", (r) => P(r.uid)],
+      ["Reason", "காரணம்", (r) => say(r.reason, ta) || "—"],
       ["Status", "நிலை", (r) => r.status],
     ],
   };
@@ -695,9 +723,6 @@ function columns(table, data, ta) {
     reservations: ["id", "customer", "device", "day", "remaining"],
     stockHolds: ["id", "material", "device", "remaining"],
     suppliers: ["id", "due"],
-    members: ["id", "role", "active"],
-    devices: ["id", "uid", "active", "submitted"],
-    reviews: ["type", "day", "reason", "status"],
     messages: ["receipt", "amount", "status", "attempts"],
     queue: ["type", "day", "state", "error"],
   };
@@ -719,6 +744,7 @@ function columns(table, data, ta) {
         type: "வகை",
         reason: "காரணம்",
         subject: "பெறுநர்",
+        device: "சாதனம்",
       }[k] || k,
       (r) =>
         ["amount", "due", "travelFee"].includes(k) ||
@@ -728,7 +754,9 @@ function columns(table, data, ta) {
             ? Q(r[k])
             : k === "customer"
               ? data.customers[r[k]]?.name || r[k]
-              : String(r[k] ?? "—"),
+              : k === "device"
+                ? V(r[k])
+                : String(r[k] ?? "—"),
     ])
   );
 }
@@ -822,8 +850,14 @@ function Register({ table, rows, data, t, ta, act, canRename }) {
     </div>
   );
 }
-function Access({ onClose, t }) {
-  const [error, E] = useState("");
+function Access({ onClose, t, ta, data }) {
+  const [error, E] = useState(""),
+    [kind, K] = useState("member"),
+    [id, I] = useState(""),
+    [busy, B] = useState(false);
+  const staff = kind === "member",
+    saved = data[staff ? "members" : "devices"][id],
+    isOwner = staff && saved?.role === "owner";
   return (
     <Modal
       title={t("Staff and device access", "ஊழியர் அனுமதி")}
@@ -831,48 +865,104 @@ function Access({ onClose, t }) {
     >
       <form
         className="access-form"
+        key={kind + id}
         onSubmit={async (ev) => {
           ev.preventDefault();
           const fd = new FormData(ev.target);
+          B(true);
           try {
             await changeAccess({
+              kind,
+              id,
+              uid: saved?.uid,
               ...Object.fromEntries(fd),
-              active: fd.get("active") === "on",
+              active: isOwner || fd.get("active") === "on",
             });
             onClose();
           } catch (e) {
-            E(e.message);
+            E(say(e.message, ta));
+            B(false);
           }
         }}
       >
         <label>
-          Access type
-          <select name="kind">
-            <option>member</option>
-            <option>device</option>
+          {t("Set up", "அமைக்க")}
+          <select
+            value={kind}
+            onChange={(e) => {
+              K(e.target.value);
+              I("");
+            }}
+          >
+            <option value="member">{t("Staff member", "ஊழியர்")}</option>
+            <option value="device">{t("Phone or computer", "போன் அல்லது கணினி")}</option>
           </select>
         </label>
         <label>
-          Member UID or device ID
-          <input name="id" required />
-        </label>
-        <label>
-          Device owner UID
-          <input name="uid" />
-        </label>
-        <label>
-          Staff role
-          <select name="role">
-            <option>cashier</option>
-            <option>driver</option>
-            <option>deputy</option>
+          {staff ? t("Who", "யார்") : t("Which one", "எது")}
+          <select value={id} onChange={(e) => I(e.target.value)}>
+            <option value="">
+              {staff
+                ? t("New staff member", "புதிய ஊழியர்")
+                : t("New phone or computer", "புதிய போன் அல்லது கணினி")}
+            </option>
+            {Object.keys(data[staff ? "members" : "devices"]).map((x) => (
+              <option key={x} value={x}>
+                {staff
+                  ? personName(data, x, ta)
+                  : deviceName(data, x, ta) + " · " + personName(data, data.devices[x].uid, ta)}
+              </option>
+            ))}
           </select>
         </label>
+        {!saved && (
+          <label>
+            {staff
+              ? t("User ID from their sign-in screen", "அவர்களின் உள்நுழைவுத் திரையில் உள்ள User ID")
+              : t("Device ID from its sign-in screen", "அதன் உள்நுழைவுத் திரையில் உள்ள Device ID")}
+            <input name="id" required maxLength={120} />
+          </label>
+        )}
         <label>
-          <input name="active" type="checkbox" defaultChecked /> Active
+          {t("Name", "பெயர்")}
+          <input name="name" required maxLength={60} defaultValue={saved?.name || ""} />
         </label>
-        <button className="button primary">Save access</button>
-        <p>{error}</p>
+        {!staff && !saved && (
+          <label>
+            {t("Used by", "பயன்படுத்துபவர்")}
+            <select name="uid" required>
+              {Object.values(data.members)
+                .filter((x) => x.active)
+                .map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {personName(data, x.id, ta)}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+        {staff && !isOwner && (
+          <label>
+            {t("Role", "பொறுப்பு")}
+            <select name="role" defaultValue={saved?.role || "cashier"}>
+              {["cashier", "driver", "deputy"].map((x) => (
+                <option key={x} value={x}>
+                  {roleName(x, ta)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {!isOwner && (
+          <label>
+            <input name="active" type="checkbox" defaultChecked={saved?.active ?? true} />{" "}
+            {t("Active", "செயலில்")}
+          </label>
+        )}
+        <button disabled={busy} className="button primary">
+          {t("Save access", "அனுமதியைச் சேமி")}
+        </button>
+        <p role="alert">{error}</p>
       </form>
     </Modal>
   );
@@ -1033,6 +1123,8 @@ export default function App() {
     .filter((id) => roles[id]?.includes(actor.role));
   const tabs = (groupTables[page] || [])
     .filter((id) => !freeShared || id !== "messages")
+    // Cashiers receive worker names only, so this table would show wrong zeros.
+    .filter((id) => id !== "workers" || actor.role === "owner")
     .filter(
       (id) =>
         actor.role !== "driver" ||
@@ -1059,7 +1151,7 @@ export default function App() {
           .toLowerCase()
           .includes(q.toLowerCase()) ||
         Object.values(row).some((v) =>
-          String(v).toLowerCase().includes(q.toLowerCase()),
+          withNames(data, v, ta).toLowerCase().includes(q.toLowerCase()),
         ),
     );
   return (
@@ -1101,9 +1193,9 @@ export default function App() {
               {actor.role === "owner" ? "VB" : actor.role[0].toUpperCase()}
             </span>
             <div>
-              <b>{live ? actor.role : t("Shop owner", "கடை உரிமையாளர்")}</b>
+              <b>{live ? personName(data, actor.uid, ta) : t("Shop owner", "கடை உரிமையாளர்")}</b>
               <small>
-                {live ? actor.shop : t("Practice workspace", "பயிற்சி பணியிடம்")}
+                {live ? roleName(actor.role, ta) : t("Practice workspace", "பயிற்சி பணியிடம்")}
               </small>
             </div>
             {live && (
@@ -1256,7 +1348,7 @@ export default function App() {
                 )}
               </div>
               {page === "close" && actor.role !== "driver" && (
-                <Reconcile data={data} actor={actor} t={t} queue={queue} />
+                <Reconcile data={data} actor={actor} t={t} ta={ta} queue={queue} />
               )}
               {page === "setup" && actor.role === "owner" && (
                 <button
@@ -1355,6 +1447,7 @@ export default function App() {
             row={modal.row}
             table={modal.table}
             t={t}
+            ta={ta}
             data={data}
             onClose={() => A(null)}
           />
@@ -1370,7 +1463,7 @@ export default function App() {
         ) : modal.id === "backup" ? (
           <Backup t={t} actor={actor} onClose={() => A(null)} />
         ) : modal.id === "access" ? (
-          <Access t={t} onClose={() => A(null)} />
+          <Access t={t} ta={ta} data={data} onClose={() => A(null)} />
         ) : modal.id === "detail" ? (
           <Modal
             title={tableNames[modal.table][ta ? 1 : 0]}
@@ -1383,11 +1476,24 @@ export default function App() {
                   <React.Fragment key={k}>
                     <dt>{k}</dt>
                     <dd>
-                      {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                      {withNames(data, typeof v === "object" ? JSON.stringify(v) : v, ta)}
                     </dd>
                   </React.Fragment>
                 ))}
             </dl>
+            {modal.table === "reviews" &&
+              modal.row.status === "open" &&
+              nameReasons.includes(modal.row.reason) &&
+              roles[modal.row.type].includes(actor.role) && (
+                <button
+                  className="button primary"
+                  onClick={() =>
+                    act(modal.row.type, { initial: refill(modal.row.type, modal.row.p) })
+                  }
+                >
+                  {t("Enter again with the right name", "சரியான பெயருடன் மீண்டும் பதிவு செய்")}
+                </button>
+              )}
             {modal.row.attachment && (
               <button
                 className="button secondary"
@@ -1444,7 +1550,7 @@ export default function App() {
             onSaved={(r) =>
               S(
                 (r.bill ? t("Bill ", "பில் ") + r.bill + " · " : "") + (r.status === "review"
-                  ? r.reason
+                  ? say(r.reason, ta)
                   : r.receiptNumber
                     ? t("Receipt ", "ரசீது ") +
                       r.receiptNumber +

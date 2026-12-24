@@ -9,6 +9,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test tests/*.test.js",
     "check:offline": "node scripts/offline-check.mjs",
+    "check:entries": "node scripts/entry-check.mjs",
     "build:live": "node scripts/build-live.mjs",
     "build:free": "node scripts/build-free.mjs",
     "prepare:edge": "node scripts/prepare-edge.mjs"
