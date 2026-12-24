@@ -16,6 +16,8 @@ process.env.VITE_SUPABASE_URL = shop.url;
 process.env.VITE_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_local";
 process.env.VITE_SHOP_ID = "visagam";
 process.env.VITE_SHOP_GSTIN = "33TESTONLY0000Z";
+process.env.VITE_SHOP_ADDRESS = "12 Sample Street, Bus Stand Road\nSample Town 600000";
+process.env.VITE_SHOP_PHONE = "90000 00000";
 await build({
   mode: "shop-check",
   // This folder has no .env files, so the live settings cannot be picked up.

@@ -10,6 +10,7 @@
     "test": "node --test tests/*.test.js",
     "check:offline": "node scripts/offline-check.mjs",
     "check:entries": "node scripts/entry-check.mjs",
+    "check:print": "node scripts/print-check.mjs",
     "check:bills": "node scripts/bill-check.mjs",
     "build:live": "node scripts/build-live.mjs",
     "check:demo": "node scripts/demo-check.mjs",

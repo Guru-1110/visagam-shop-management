@@ -162,7 +162,7 @@ const checks = {
     await o.go("Sales & bills");
     await o.row("Valli").getByText("Not verified").waitFor();
     await o.details("Valli");
-    const totals = dialog.locator(".invoice-totals"),
+    const totals = dialog.locator(".paper"),
       printed = dialog.locator(".print-bill");
     await printed.getByText("GSTIN 33TESTONLY0000Z").waitFor();
     assert(!/tax invoice/i.test(await printed.innerText()));

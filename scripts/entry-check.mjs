@@ -224,7 +224,7 @@ const checks = {
     assert.equal(shop.table("receipts")[today.id].reversed, undefined);
     await page.locator("tbody tr").filter({ hasText: "OLD-7" }).getByText("Reversed").waitFor();
     await page.getByRole("button", { name: "View details wrong-one" }).click();
-    await dialog.getByText("REVERSED").waitFor();
+    await dialog.getByText("CANCELLED").waitFor();
     assert.deepEqual(o.errors, []);
   },
 };

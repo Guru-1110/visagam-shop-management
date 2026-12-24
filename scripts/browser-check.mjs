@@ -69,7 +69,7 @@ try {
   await p.getByRole("textbox", { name: "Search records" }).fill("VB-000001");
   assert.equal(await p.locator("tbody tr").count(), 1);
   await p.getByRole("button", { name: "View details LOAD-BROWSER" }).click();
-  await p.getByRole("heading", { name: /Bill copy.*VB-000001/ }).waitFor();
+  await p.getByRole("heading", { name: /Sales bill.*VB-000001/ }).waitFor();
   await p.getByRole("button", { name: "Close", exact: true }).click();
   await p.getByRole("button", { name: "தமிழ்", exact: true }).click();
   assert.equal(await p.locator("html").getAttribute("lang"), "ta");
