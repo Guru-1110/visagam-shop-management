@@ -1,4 +1,4 @@
-import { closedDifference } from "../functions/ledger.js";
+import { closedDifference, printSizes } from "../functions/ledger.js";
 import { billMoney, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { deviceName, personName, withNames } from "./names.js";
 // Labels are shared by the forms, tables and receipt print view.
@@ -77,6 +77,7 @@ export const labels = {
   digital: ["UPI or Bank received (₹)", "யூபிஐ / வங்கி மூலம் பெற்றது (₹)"],
   digitalMode: ["Received by", "பெற்ற முறை"],
   newLimit: ["Credit limit for new customers (₹)", "புதிய வாடிக்கையாளருக்குக் கடன் வரம்பு (₹)"],
+  printSize: ["Print size for bills and receipts", "பில் மற்றும் ரசீது அச்சு அளவு"],
   payDays: ["Days to pay for Pay later", "பிறகு செலுத்த நாட்கள்"],
   costType: ["Vehicle expense type", "வாகன செலவு வகை"],
   closedShort: [
@@ -263,6 +264,7 @@ export const forms = {
   // Decided from the waiting bill itself, so these have only a title.
   approveBill: [["Approve bill", "பில்லை ஏற்றுக்கொள்"], []],
   refuseBill: [["Refuse bill", "பில்லை மறு"], []],
+  printed: [["Print", "அச்சிட்டது"], []],
   writeoff: [
     ["Write off balance", "நிலுவை தள்ளுபடி"],
     [s("ref", "openLoads"), cash("amount"), reason],
@@ -447,6 +449,7 @@ export const forms = {
       s("stage", ["1a", "1b", "1c", "2"]),
       cash("newLimit"),
       n("payDays"),
+      s("printSize", printSizes),
       ck("requireInvoice"),
       ck("requireTransport"),
     ],

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { X, Check, ArrowRight } from "lucide-react";
-import { businessDay, roles } from "../functions/ledger.js";
+import { X, Check } from "lucide-react";
+import { businessDay, printSizes } from "../functions/ledger.js";
 import {
   billMoney,
   billTotal,
@@ -8,7 +8,6 @@ import {
   daysFrom,
   deliveryFor,
   findCustomer,
-  unverified,
 } from "./bills.js";
 import { forms, labels, optionsTa, choices, typedChoices } from "./forms.js";
 import { say } from "./messages.js";
@@ -86,8 +85,8 @@ export function Entry({
     if (v.book && v.serial === "")
       v.serial = (data.books[v.book]?.last || 0) + 1;
     if (action === "policy") {
-      const { newLimit = 0, payDays = 7, ...shop } = data.settings.shop || {};
-      Object.assign(v, shop, { newLimit: newLimit / 100, payDays });
+      const { newLimit = 0, payDays = 7, printSize = printSizes[0], ...shop } = data.settings.shop || {};
+      Object.assign(v, shop, { newLimit: newLimit / 100, payDays, printSize });
     }
     if (action === "jcb")
       Object.assign(v, { breaks: 0, travelMinutes: 0, distance: 0 });
@@ -520,7 +519,7 @@ export function PaymentActions({ receipt, load, state, waiting, actor, t, ta, ac
     </div>
   );
 }
-const PaymentMark = ({ state, t }) =>
+export const PaymentMark = ({ state, t }) =>
   state === "hold" ? (
     <p className="void-mark">
       {t("Payment not verified. Do not deliver yet", "பணம் சரிபார்க்கப்படவில்லை. இன்னும் விநியோகிக்க வேண்டாம்")}
@@ -598,85 +597,5 @@ function BillNotes({ bill, credit, asks, actor, values, update, t, ta }) {
         </label>
       )}
     </div>
-  );
-}
-// Contact details come from the private settings file, so they stay out of git.
-const shopAddress = (import.meta.env.VITE_SHOP_ADDRESS || "").split("\n").filter(Boolean),
-  shopPhone = import.meta.env.VITE_SHOP_PHONE || "",
-  shopGstin = import.meta.env.VITE_SHOP_GSTIN || "";
-export function PrintBill({ row, data, ta, actor, act, onClose, onCancelBill }) {
-  const t = (a, b) => (ta ? b : a);
-  const lines = Object.values(data.loads).filter(x => x.bill === row.bill && x.customer === row.customer);
-  const total = lines.reduce((sum, x) => sum + x.total, 0);
-  const due = lines.reduce((sum, x) => sum + x.due, 0);
-  const checks = lines.map((x) => deliveryFor(data, x)),
-    state = ["hold", "warn"].find((x) => checks.includes(x)),
-    held = lines[checks.indexOf(state)];
-  // Bank money on this bill that nobody has found in the bank yet.
-  const pending = unverified(data).filter((r) => !row.cancelled && lines.some((x) => x.id === r.target)),
-    checking = Math.min(due, pending.reduce((sum, r) => sum + r.amount, 0));
-  const travel = lines.reduce((sum, line) => sum + (line.travelFee || 0), 0);
-  const delivery = lines.reduce((sum, line) => sum + (line.delivery || 0), 0);
-  const tax = lines.reduce((sum, line) => sum + (line.tax || 0), 0);
-  const date = new Intl.DateTimeFormat(ta ? "ta-IN" : "en-IN", {
-    day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata",
-  }).format(new Date(row.day));
-  return (
-    <Modal title={t("Bill copy", "பில் நகல்")} onClose={onClose} wide>
-      <article className="print-bill invoice-sheet">
-        <header className="invoice-head">
-          <div className="invoice-seller">
-            <img src="/visagam-logo.png" alt="Visagam Building Materials" />
-            {(shopAddress.length > 0 || shopPhone || shopGstin) && (
-              <address>
-                {shopAddress.map((line) => <div key={line}>{line}</div>)}
-                {shopPhone && <div>{t("Phone", "தொலைபேசி")} {shopPhone}</div>}
-                {shopGstin && <div>GSTIN {shopGstin}</div>}
-              </address>
-            )}
-          </div>
-          <div><small>{t("Sales bill", "விற்பனை பில்")}</small>
-            <h2>{t("Bill copy", "பில் நகல்")} · {row.bill}</h2>
-            <time>{date}</time>
-          </div>
-        </header>
-        {row.cancelled && <p className="void-mark">{t("CANCELLED", "ரத்து செய்யப்பட்டது")}</p>}
-        {state && <PaymentMark state={state} t={t} />}
-        {(state || pending.length > 0) && roles.verify.includes(actor.role) && (
-          <PaymentActions {...{ receipt: pending[0], load: held, state: state || "clear", actor, t, ta, act }} />
-        )}
-        <section className="invoice-customer"><small>{t("Billed to", "வாடிக்கையாளர்")}</small>
-          <strong>{data.customers[row.customer]?.name || row.customer}</strong>
-        </section>
-        <table className="invoice-items">
-          <thead><tr><th>{t("Material / site", "பொருள் / இடம்")}</th><th>{t("Qty", "அளவு")}</th><th>{t("Rate", "விலை")}</th><th>{t("Amount", "தொகை")}</th></tr></thead>
-          <tbody>{lines.map(line => <tr key={line.id}>
-            <td><strong>{line.material}</strong><small>{line.site}</small></td>
-            <td>{line.working ? line.working + " min" : line.quantity == null ? "—" : line.quantity / 1000 + " " + line.unit}</td><td>{line.rate == null ? "—" : rupees(line.rate) + (line.working ? "/h" : "")}</td>
-            <td>{rupees(line.total - (line.travelFee || 0) - (line.delivery || 0) - (line.tax || 0))}</td>
-          </tr>)}</tbody>
-        </table>
-        <dl className="invoice-totals">
-          {travel > 0 && <div><dt>{t("Travel", "பயணம்")}</dt><dd>{rupees(travel)}</dd></div>}
-          {delivery > 0 && <div><dt>{t("Delivery", "போக்குவரத்து")}</dt><dd>{rupees(delivery)}</dd></div>}
-          {tax > 0 && <div><dt>{t("Tax", "வரி")}</dt><dd>{rupees(tax)}</dd></div>}
-          <div><dt>{t("Bill total", "மொத்தம்")}</dt><dd>{rupees(total)}</dd></div>
-          <div><dt>{t("Paid", "செலுத்தியது")}</dt><dd>{rupees(row.cancelled ? 0 : total - due)}</dd></div>
-          <div className="invoice-due"><dt>{t("Balance due", "நிலுவை")}</dt><dd>{rupees(due)}</dd></div>
-          {checking > 0 && <div><dt>{t("Of this, being verified", "இதில் சரிபார்ப்பில் உள்ளது")} ({[...new Set(pending.map((r) => ta ? optionsTa[r.mode] : r.mode))].join(", ")})</dt><dd>{rupees(checking)}</dd></div>}
-        </dl>
-      </article>
-      <div className="modal-foot">
-        {onCancelBill && !row.cancelled && (
-          <button className="button secondary" onClick={onCancelBill}>
-            {t("Cancel bill", "பில்லை ரத்து செய்")}
-          </button>
-        )}
-        <button className="button primary" onClick={() => window.print()}>
-          {t("Print / Save PDF", "அச்சிடு / PDF சேமி")}
-          <ArrowRight size={16} />
-        </button>
-      </div>
-    </Modal>
   );
 }

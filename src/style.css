@@ -1237,27 +1237,63 @@ select {
   .print-bill .print-line { break-inside: avoid; gap: 2mm; }
 }
 
-.invoice-sheet { color: #163837; background: white; font-variant-numeric: tabular-nums; }
-.invoice-head { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; border-bottom: 3px solid #105451; padding-bottom: 1rem; }
-.invoice-head img { width: 12rem; max-width: 45%; }
-.invoice-seller img { max-width: 100%; }
-.invoice-seller address { margin-top: .45rem; font-size: .85rem; line-height: 1.45; font-style: normal; }
-.invoice-head h2 { font-size: 1.15rem; margin: .25rem 0; }
-.invoice-sheet small { display: block; color: #505d5a; font-size: .8rem; }
-.invoice-customer { margin: 1.5rem 0; }
-.invoice-customer strong { display: block; margin-top: .25rem; font-size: 1.15rem; }
-.invoice-items { width: 100%; border-collapse: collapse; }
-.invoice-items th, .invoice-items td { text-align: right; white-space: normal; padding: .65rem .35rem; color: inherit; border-bottom: 1px solid #ccd4d1; }
-.invoice-items th:first-child, .invoice-items td:first-child { text-align: left; }
-.invoice-items th { background: #eef4f2; }
-.invoice-totals { width: 18rem; max-width: 100%; margin: 1.25rem 0 0 auto; break-inside: avoid; }
-.invoice-totals div { display: flex; justify-content: space-between; gap: .8rem; padding: .4rem 0; }
-.invoice-totals dd { margin: 0; font-weight: bold; }
-.invoice-totals .invoice-due { border-top: 2px solid #105451; font-size: 1.1rem; font-weight: bold; }
+/* Bills and receipts. The screen shows them as they print. Receipt printers have no grey. */
+.paper-desk { overflow-x: auto; padding: 16px; background: #e4e8e2; }
+.paper-tools { padding: 14px 22px 4px; }
+.paper-size { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 13px; font-weight: 600; }
+.modal .paper { box-sizing: border-box; margin: 0 auto; background: #fff; color: #000; font: 500 12.5px/1.4 "Nirmala UI", "Noto Sans Tamil", "Latha", Arial, sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.paper :is(h2, p, dl, dd, address, table) { margin: 0; color: #000; font-style: normal; letter-spacing: 0; }
+.modal .paper-80 { width: 80mm; padding: 2mm 4mm; }
+.modal .paper-58 { width: 58mm; padding: 2mm 5mm; font-size: 11px; }
+.modal .paper-a4 { width: 210mm; padding: 12mm; font-size: 14px; }
+.modal .paper-a5 { width: 148mm; padding: 8mm; font-size: 12.5px; }
+.paper-head { display: flex; align-items: flex-start; gap: 2.5mm; }
+.paper-head img { width: 11mm; height: 8.4mm; flex: none; }
+.paper-head address { flex: 1; min-width: 0; }
+.paper-head strong { display: block; font-size: 1.2em; font-weight: 700; line-height: 1.25; }
+.paper h2 { margin-top: 1.5mm; padding-top: 1mm; border-top: 1px solid #000; font-size: 1.12em; font-weight: 700; }
+.paper p.paper-mark { margin-top: 1.5mm; padding: .8mm 1mm; border: 2px solid #000; text-align: center; font-size: 1.1em; font-weight: 700; }
+.paper-facts > div { display: flex; justify-content: space-between; gap: 3mm; break-inside: avoid; }
+.paper-facts dt { min-width: 0; }
+.paper-facts dd { flex: none; font-weight: 600; }
+.paper-facts dd, .paper .whole { white-space: nowrap; }
+.paper-facts > .text { display: block; }
+.paper-facts .text :is(dt, dd) { display: inline; white-space: normal; }
+.paper-facts .text dt::after { content: ": "; }
+.paper-facts .strong { font-size: 1.15em; font-weight: 700; }
+.paper-items { width: 100%; margin: 1.5mm 0; border-collapse: collapse; font: inherit; }
+.paper-items :is(th, td) { padding: 1.2mm 1mm; border: 0; border-bottom: 1px solid #000; background: none; color: #000; font: inherit; text-align: right; vertical-align: top; white-space: normal; }
+.paper-items th { font-weight: 700; }
+.paper-items :is(th, td):first-child { width: 46%; padding-left: 0; text-align: left; }
+.paper-items :is(th, td):last-child { padding-right: 0; }
+.paper-items tr { break-inside: avoid; }
+.paper-items :is(td + td, th) { white-space: nowrap; }
+.paper-mark + h2 { padding-top: 0; border-top: 0; }
+/* On a roll the name has its own line, so a long one can wrap. */
+:is(.paper-80, .paper-58) .paper-items { margin: 1.5mm 0 1mm; padding: 1mm 0; border-block: 1px solid #000; }
+:is(.paper-80, .paper-58) :is(.paper-items, .paper-items tbody) { display: block; }
+:is(.paper-80, .paper-58) .paper-items thead { display: none; }
+:is(.paper-80, .paper-58) .paper-items tr { display: flex; flex-wrap: wrap; column-gap: 1mm; }
+:is(.paper-80, .paper-58) .paper-items tr + tr { margin-top: .8mm; }
+:is(.paper-80, .paper-58) .paper-items td { width: auto; padding: 0; border: 0; }
+:is(.paper-80, .paper-58) .paper-items td:first-child { flex: 0 0 100%; font-weight: 700; }
+:is(.paper-80, .paper-58) .paper-items td:nth-child(3)::before { content: "× "; }
+:is(.paper-80, .paper-58) .paper-items td:last-child { margin-left: auto; font-weight: 600; }
+.saved-panel { display: grid; gap: 12px; margin-bottom: 1rem; padding: 14px 16px; border: 2px solid #105451; border-radius: 10px; background: #eef6f3; color: #0e3e3c; }
+.saved-panel p { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; line-height: 1.45; }
+.saved-panel p svg { flex: none; }
+.saved-panel p span { flex: 1; }
+.saved-panel .print-now { justify-content: center; width: 100%; max-width: 420px; min-height: 60px; font-size: 20px; }
 @media print {
-  .modal[open]:has(.invoice-sheet) { max-width: none; width: 100%; padding: 0; display: block; }
-  .invoice-items tr { break-inside: avoid; }
-  .invoice-items thead { display: table-header-group; }
+  html, body { margin: 0; background: #fff; }
+  /* The page behind would add empty pages. */
+  .app-shell:has(.modal[open]) { display: block; min-height: 0; }
+  .app-shell:has(.modal[open]) > :not(.modal) { display: none; }
+  .modal[open]:has(.paper) { position: static; display: block; width: auto; max-width: none; padding: 0; overflow: visible; }
+  .modal .paper-desk { display: block; padding: 0; overflow: visible; background: #fff; }
+  .paper-tools { display: none; }
+  .modal :is(.paper-a4, .paper-a5) { width: auto; padding: 0; }
+  .paper-items thead { display: table-header-group; }
 }
 
 .practice-guide { margin-bottom: 1rem; color: #135651; }

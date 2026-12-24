@@ -4,7 +4,7 @@ import { businessDay, signedOff } from "../functions/ledger.js";
 import { closingDay } from "./bills.js";
 import { Modal, rupees } from "./Entry.jsx";
 import { submit } from "./store.js";
-import { deviceName, personName } from "./names.js";
+import { deviceName } from "./names.js";
 export function Reconcile({ data, actor, t, ta, queue }) {
   const day = closingDay(data),
     d = data.days[day] || {},
@@ -88,9 +88,8 @@ export function Reconcile({ data, actor, t, ta, queue }) {
     </section>
   );
 }
-export function Statement({ row, table, data, t, ta, onClose, onReverse }) {
-  const customer = table === "customers" ? row.id : row.customer;
-  const receipt = table === "receipts";
+export function Statement({ row, data, t, onClose }) {
+  const customer = row.id;
   const loads = Object.values(data.loads).filter(
     (x) => x.customer === customer,
   );
@@ -99,11 +98,7 @@ export function Statement({ row, table, data, t, ta, onClose, onReverse }) {
   );
   return (
     <Modal
-      title={
-        receipt
-          ? t("Payment receipt", "பண ரசீது")
-          : t("Customer statement", "வாடிக்கையாளர் கணக்கு")
-      }
+      title={t("Customer statement", "வாடிக்கையாளர் கணக்கு")}
       onClose={onClose}
     >
       <article className="print-bill">
@@ -113,75 +108,36 @@ export function Statement({ row, table, data, t, ta, onClose, onReverse }) {
           alt="Visagam Building Materials"
         />
         <h2>{data.customers[customer]?.name || customer}</h2>
-        {receipt ? (
-          <>
-            <p>
-              {row.book}-{row.serial} · {row.day} · {row.mode}
-            </p>
-            <div className="bill-total">
-              <span>{t("Received", "பெற்றது")}</span>
-              <b>{rupees(row.amount)}</b>
-            </div>
-            {row.reversed && (
-              <p className="void-mark">{t("REVERSED", "ரத்து செய்யப்பட்டது")}</p>
-            )}
-            <p>
-              {t("Collector", "வசூலித்தவர்")} · {personName(data, row.collector, ta)}
-            </p>
-            {Object.entries(row.allocations).map(([id, amt]) => (
-              <div className="print-line" key={id}>
-                {id}
-                <b>{rupees(amt)}</b>
-              </div>
-            ))}
-            {row.held && row.available > 0 && (
-              <p>{t("Kept for the customer:", "வாடிக்கையாளருக்காக வைத்துள்ளது:")} {rupees(row.available)}</p>
-            )}
-            <p hidden={!!row.reversed}>
-              {row.verified
-                ? t("Verified", "உறுதி செய்யப்பட்டது")
-                : t("Awaiting bank verification", "வங்கி சரிபார்ப்பு நிலுவை")}
-            </p>
-          </>
-        ) : (
-          <>
-            {loads.map((l) => (
-              <div className="print-line" key={l.id}>
-                <span>
-                  {l.bill} · {l.material}
-                  {l.cancelled && " · " + t("Cancelled", "ரத்து")}
-                  <br />
-                  {l.site} · {t("Due by", "கெடு")} {l.dueDate}
-                </span>
-                <span>
-                  {rupees(l.total)}
-                  <br />
-                  {t("Due", "நிலுவை")} {rupees(l.due)}
-                </span>
-              </div>
-            ))}
-            {payments.map((p) => (
-              <div className="print-line" key={p.id}>
-                <span>
-                  {p.day} · {p.book}-{p.serial}
-                  {p.reversed && " · " + t("Reversed", "ரத்து")}
-                </span>
-                <b>{rupees(p.amount)}</b>
-              </div>
-            ))}
-            <div className="bill-total">
-              {t("Balance due", "மொத்த நிலுவை")}
-              <b>{rupees(loads.reduce((n, l) => n + l.due, 0))}</b>
-            </div>
-          </>
-        )}
+        {loads.map((l) => (
+          <div className="print-line" key={l.id}>
+            <span>
+              {l.bill} · {l.material}
+              {l.cancelled && " · " + t("Cancelled", "ரத்து")}
+              <br />
+              {l.site} · {t("Due by", "கெடு")} {l.dueDate}
+            </span>
+            <span>
+              {rupees(l.total)}
+              <br />
+              {t("Due", "நிலுவை")} {rupees(l.due)}
+            </span>
+          </div>
+        ))}
+        {payments.map((p) => (
+          <div className="print-line" key={p.id}>
+            <span>
+              {p.day} · {p.book}-{p.serial}
+              {p.reversed && " · " + t("Reversed", "ரத்து")}
+            </span>
+            <b>{rupees(p.amount)}</b>
+          </div>
+        ))}
+        <div className="bill-total">
+          {t("Balance due", "மொத்த நிலுவை")}
+          <b>{rupees(loads.reduce((n, l) => n + l.due, 0))}</b>
+        </div>
       </article>
       <div className="modal-foot">
-        {receipt && onReverse && !row.reversed && !row.refunded && (
-          <button className="button secondary" onClick={onReverse}>
-            {t("Reverse receipt", "ரசீதை ரத்து செய்")}
-          </button>
-        )}
         <button className="button primary" onClick={() => window.print()}>
           {t("Print / Save PDF", "அச்சிடு / PDF சேமி")}
         </button>

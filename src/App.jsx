@@ -70,7 +70,8 @@ import {
 import { choices, forms, optionsTa, refill } from "./forms.js";
 import { nameReasons, say } from "./messages.js";
 import { deviceName, personName, roleName, withNames } from "./names.js";
-import { Badge, Entry, Modal, PrintBill, rupees } from "./Entry.jsx";
+import { Badge, Entry, Modal, rupees } from "./Entry.jsx";
+import { PrintBill, PrintReceipt, SavedPanel } from "./Paper.jsx";
 import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
 import { Approval, UnverifiedList } from "./Approval.jsx";
 import "./style.css";
@@ -1106,6 +1107,7 @@ export default function App() {
     [online, O] = useState(navigator.onLine),
     [mobile, N] = useState(false),
     [toast, S] = useState(""),
+    [saved, V] = useState(null),
     [ta, L] = useState(localStorage.getItem("visagam-lang") === "ta");
   const t = (en, tm) => (ta ? tm : en);
   useEffect(() => {
@@ -1140,6 +1142,7 @@ export default function App() {
   useEffect(() => {
     if (sample.current && sample.current !== started) {
       A(null);
+      V(null);
       S(say(freshSample, ta));
     }
     sample.current = started;
@@ -1164,7 +1167,10 @@ export default function App() {
     Q("");
     N(false);
   }
-  const act = (id, args = {}) => A({ id, ...args });
+  const act = (id, args = {}) => {
+    if (forms[id]) V(null);
+    A({ id, ...args });
+  };
   if (!data)
     return live ? (
       <Login s={state} />
@@ -1319,6 +1325,7 @@ export default function App() {
             ta={ta}
             onRole={(role) => {
               A(null);
+              V(null);
               go("overview");
               void showAs(role);
             }}
@@ -1358,6 +1365,9 @@ export default function App() {
               </button>
             )}
           </div>
+          {saved && (
+            <SavedPanel {...{ saved, data, queue, t, ta, act }} onClose={() => V(null)} />
+          )}
           {openDayList.length > 0 && (
             <div className="notice">
               <span>
@@ -1553,13 +1563,10 @@ export default function App() {
         </div>
       </main>
       {modal &&
-        (modal.id === "statement" ? (
-          <Statement
-            row={modal.row}
-            table={modal.table}
-            t={t}
-            ta={ta}
-            data={data}
+        (modal.id === "statement" && modal.table === "receipts" ? (
+          <PrintReceipt
+            row={data.receipts[modal.row.id] || modal.row}
+            {...{ data, queue, ta, auto: modal.auto }}
             onReverse={
               actor.role === "owner"
                 ? () => act("reverseReceipt", { initial: { ref: modal.row.id } })
@@ -1567,17 +1574,17 @@ export default function App() {
             }
             onClose={() => A(null)}
           />
+        ) : modal.id === "statement" ? (
+          <Statement row={modal.row} data={data} t={t} onClose={() => A(null)} />
         ) : modal.id === "import" ? (
           <OpeningImport t={t} onClose={() => A(null)} />
         ) : modal.id === "approval" ? (
           <Approval
             {...{ row: modal.row, data, actor, t, ta, act }}
             onSaved={(r, type) =>
-              S(
-                type === "approveBill"
-                  ? t("Bill approved", "பில் ஏற்கப்பட்டது")
-                  : t("Bill refused", "பில் மறுக்கப்பட்டது"),
-              )
+              type === "approveBill"
+                ? V({ id: r.id, load: modal.row.details.load, text: t("Bill approved", "பில் ஏற்கப்பட்டது") })
+                : S(t("Bill refused", "பில் மறுக்கப்பட்டது"))
             }
             onClose={() => A((open) => (open === modal ? null : open))}
           />
@@ -1585,6 +1592,8 @@ export default function App() {
           <PrintBill
             actor={actor}
             act={act}
+            queue={queue}
+            auto={modal.auto}
             row={modal.row}
             data={data}
             ta={ta}
@@ -1682,8 +1691,8 @@ export default function App() {
             workspace={state.cache}
             data={data}
             onClose={() => A(null)}
-            onSaved={(r) =>
-              S(
+            onSaved={(r) => {
+              const text =
                 (r.bill ? t("Bill ", "பில் ") + r.bill + " · " : "") + (r.status === "waiting"
                   ? t("Waiting for owner approval. Do not deliver yet.", "உரிமையாளர் ஒப்புதலுக்குக் காத்திருக்கிறது. இன்னும் விநியோகிக்க வேண்டாம்.")
                   : r.status === "review"
@@ -1697,9 +1706,10 @@ export default function App() {
                         : t("Saved", "சேமிக்கப்பட்டது"))
                     : r.status === "queued"
                       ? t("Saved on this device", "சாதனத்தில் சேமிக்கப்பட்டது")
-                      : t("Entry posted", "பதிவு சேமிக்கப்பட்டது")),
-              )
-            }
+                      : t("Entry posted", "பதிவு சேமிக்கப்பட்டது"));
+              if (["sale", "receipt"].includes(modal.id)) V({ ...r, text });
+              else S(text);
+            }}
           />
         ))}
       {toast && (

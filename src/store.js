@@ -247,6 +247,7 @@ const offlineTypes = [
   "wage",
   "markBook",
   "submitDevice",
+  "printed",
 ];
 export function nextReceipt(value, book) {
   const b = value?.data.books[book];
@@ -328,7 +329,8 @@ function localCheck(data, queue, e) {
 }
 const takesMoney = (type, p) =>
   type === "receipt" || (type === "sale" && (p.paid > 0 || p.digital > 0));
-export async function submit(type, p, day = businessDay(), attachment = null) {
+// Returns when the entry is saved. With wait, it first gives the server a moment to post it.
+export async function submit(type, p, day = businessDay(), attachment = null, wait = true) {
   if (!session || !cache) throw Error("Open an authorised workspace first");
   if (!live && (await refreshPractice())) throw Error(freshSample);
   const a = { ...session },
@@ -389,7 +391,8 @@ export async function submit(type, p, day = businessDay(), attachment = null) {
       await save(value);
     }
   });
-  if (live && !offline) {
+  if (live && !offline && !wait) void sync();
+  else if (live && !offline) {
     // The entry is already saved, so a weak signal must not hold up the counter.
     await Promise.race([sync(), new Promise((ok) => setTimeout(ok, 8000))]);
     const after = await io(key(a));
@@ -398,7 +401,7 @@ export async function submit(type, p, day = businessDay(), attachment = null) {
     result = after.data.events[id] || (!item ? { status: "posted" } : null);
   }
   const bill = type === "sale" && cache?.actor.uid === a.uid ? cache.data.loads[p.load]?.bill : null;
-  return { ...(result || { status: "queued", id }), receiptNumber: issued?.join(", "), bill };
+  return { ...(result || { status: "queued" }), id, load: p.load, receiptNumber: issued?.join(", "), bill };
 }
 export async function sync() {
   if (!live || !session || !navigator.onLine) return;
