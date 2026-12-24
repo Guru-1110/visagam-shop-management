@@ -1,4 +1,5 @@
 import { closedDifference } from "../functions/ledger.js";
+import { billMoney, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { deviceName, personName, withNames } from "./names.js";
 // Labels are shared by the forms, tables and receipt print view.
 export const labels = {
@@ -73,6 +74,10 @@ export const labels = {
     "Already in the signed drawer count",
     "ஏற்கெனவே பண எண்ணிக்கையில் உள்ளது",
   ],
+  digital: ["UPI or Bank received (₹)", "யூபிஐ / வங்கி மூலம் பெற்றது (₹)"],
+  digitalMode: ["Received by", "பெற்ற முறை"],
+  newLimit: ["Credit limit for new customers (₹)", "புதிய வாடிக்கையாளருக்குக் கடன் வரம்பு (₹)"],
+  payDays: ["Days to pay for Pay later", "பிறகு செலுத்த நாட்கள்"],
   costType: ["Vehicle expense type", "வாகன செலவு வகை"],
   closedShort: [
     "Missing cash already recorded at a day close (₹)",
@@ -133,7 +138,11 @@ const closeHas = (side) => (p, data) => {
   );
 };
 const billLabel = ["Bill", "பில்"],
-  receiptLabel = ["Receipt", "ரசீது"];
+  receiptLabel = ["Receipt", "ரசீது"],
+  phoneLabel = ["Customer’s phone number", "வாடிக்கையாளர் தொலைபேசி எண்"];
+// Shown in the payment part of the bill, below the total.
+const pay = (field, show, label) => ({ ...field, show, pay: true, ...(label && { label }) });
+const byBank = (p) => Number(p.digital) > 0;
 export const forms = {
   renameCustomer: [
     ["Edit customer name", "வாடிக்கையாளர் பெயரை மாற்று"],
@@ -154,14 +163,17 @@ export const forms = {
       cash("rate"),
       txt("bill", true),
       txt("load"),
-      dt("dueDate"),
       cash("delivery", true),
       cash("tax", true),
-      cash("paid", true),
-      s("book", "myBooks", false, (p) => Number(p.paid) > 0),
-      f("serial", "number", null, false, (p) => Number(p.paid) > 0),
       s("reserve", "myCredit", true),
       txt("invoiceDoc", true),
+      pay(cash("paid", true)),
+      pay(cash("digital", true)),
+      pay(s("digitalMode", ["UPI", "Bank"]), byBank),
+      pay(txt("bankRef"), byBank, ["UPI or bank reference", "யூபிஐ / வங்கி எண்"]),
+      pay(s("book", "myBooks"), (p) => Number(p.paid) > 0 || byBank(p)),
+      pay(txt("phone"), (p, data) => p.payLater && billMoney(p, data).needsPhone, phoneLabel),
+      pay(dt("dueDate"), (p, data) => p.payLater && billMoney(p, data).unpaid > 0),
     ],
   ],
   receipt: [
@@ -233,6 +245,24 @@ export const forms = {
     ["Refund customer advance", "முன்பணம் திருப்பி கொடு"],
     [s("ref", "advances"), cash("amount"), reason],
   ],
+  useAdvance: [
+    ["Use kept money for dues", "வைத்துள்ள பணத்தை நிலுவைக்கு வரவு வை"],
+    [{ ...s("ref", "keptMoney"), label: receiptLabel }],
+  ],
+  allowDelivery: [
+    ["Approve as credit", "கடனாக ஏற்றுக்கொள்"],
+    [
+      { ...s("ref", "unverifiedBills"), label: billLabel },
+      dt("dueDate"),
+      {
+        ...txt("phone", false, (p, data) => !data.customers[data.loads[p.ref]?.customer]?.phone),
+        label: phoneLabel,
+      },
+    ],
+  ],
+  // Decided from the waiting bill itself, so these have only a title.
+  approveBill: [["Approve bill", "பில்லை ஏற்றுக்கொள்"], []],
+  refuseBill: [["Refuse bill", "பில்லை மறு"], []],
   writeoff: [
     ["Write off balance", "நிலுவை தள்ளுபடி"],
     [s("ref", "openLoads"), cash("amount"), reason],
@@ -415,6 +445,8 @@ export const forms = {
     [
       s("scope", ["Pilot", "Whole shop"]),
       s("stage", ["1a", "1b", "1c", "2"]),
+      cash("newLimit"),
+      n("payDays"),
       ck("requireInvoice"),
       ck("requireTransport"),
     ],
@@ -524,10 +556,26 @@ export function choices(source, data, a, p = {}, ta = false) {
       [b.bill, customer(b), amount(b.total), b.day].join(" · "),
     ]);
   };
-  named.reversible = () =>
-    newest(vals("receipts").filter((x) => !x.reversed && !x.refunded)).map((r) => [
+  const receipts = (rows, value, note = (r) => r.day) =>
+    newest(rows).map((r) => [
       r.id,
-      [r.book + "-" + r.serial, customer(r), amount(r.amount), r.day].join(" · "),
+      [r.book + "-" + r.serial, customer(r), amount(r[value]), note(r)].join(" · "),
+    ]);
+  named.reversible = () =>
+    receipts(vals("receipts").filter((x) => !x.reversed && !x.refunded), "amount");
+  named.unverified = () => receipts(unverified(data), "amount", (r) => r.mode + " " + r.bankRef);
+  // Money for a bill that still waits cannot be given back yet.
+  named.advances = () =>
+    receipts(
+      vals("receipts").filter((x) => x.verified && x.available > 0 && !waitingFor(data, x)),
+      "available",
+    );
+  named.keptMoney = () =>
+    receipts(vals("receipts").filter((x) => x.held && !x.reversed && x.available > 0), "available");
+  named.unverifiedBills = () =>
+    newest(vals("loads").filter((x) => deliveryFor(data, x) !== "clear")).map((l) => [
+      l.id,
+      [l.bill, customer(l), amount(l.due), l.day].join(" · "),
     ]);
   if (named[source]) return named[source]();
   const map = {
@@ -552,9 +600,6 @@ export function choices(source, data, a, p = {}, ta = false) {
           x.device === a.device &&
           (!p.material || x.material === p.material),
       ),
-    unverified: () => vals("receipts").filter((x) => !x.verified && !x.reversed),
-    advances: () =>
-      vals("receipts").filter((x) => x.verified && x.available > 0),
     openLoads: () => vals("loads").filter((x) => x.due > 0),
     outTrips: () => vals("trips").filter((x) => x.status === "Dispatched"),
     failedMessages: () => vals("messages").filter((x) => x.status === "failed"),
@@ -572,7 +617,10 @@ export function choices(source, data, a, p = {}, ta = false) {
     return loads
       .filter(x => !p.customer || x.customer === p.customer)
       .map(x => [x.id, [x.bill, data.customers[x.customer]?.name || x.customer,
-        x.material, x.site, x.id.slice(-6)].filter(Boolean).join(" · ")]);
+        x.material, x.site, x.id.slice(-6),
+        source === "loads" && deliveryFor(data, x) === "hold" &&
+          (ta ? "பணம் சரிபார்க்கவில்லை" : "Payment not verified"),
+      ].filter(Boolean).join(" · ")]);
   }
   return (map[source] ? map[source]() : vals(source)).map((x) => [
     x.id,

@@ -61,11 +61,18 @@ import {
   sharedSite,
   showAs,
 } from "./store.js";
+import {
+  daysNotClosed,
+  deliveryFor,
+  unverified,
+  waitingBills,
+} from "./bills.js";
 import { choices, forms, optionsTa, refill } from "./forms.js";
 import { nameReasons, say } from "./messages.js";
 import { deviceName, personName, roleName, withNames } from "./names.js";
-import { Entry, Modal, PrintBill, rupees } from "./Entry.jsx";
+import { Badge, Entry, Modal, PrintBill, rupees } from "./Entry.jsx";
 import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
+import { Approval, UnverifiedList } from "./Approval.jsx";
 import "./style.css";
 const pages = [
   ["overview", "Overview", "மேலோட்டம்", LayoutDashboard],
@@ -94,6 +101,8 @@ const menus = {
     "verify",
     "payout",
     "refund",
+    "useAdvance",
+    "allowDelivery",
     "reverseReceipt",
     "book",
     "markBook",
@@ -124,8 +133,8 @@ const menus = {
   ],
 };
 const groupTables = {
-  sales: ["loads", "customers", "reservations"],
-  collections: ["receipts", "funds", "payouts", "books", "messages"],
+  sales: ["loads", "approvals", "customers", "reservations"],
+  collections: ["receipts", "unverified", "funds", "payouts", "books", "messages"],
   close: ["days", "reviews", "devices"],
   dispatch: ["trips", "stock", "suppliers", "stockHolds"],
   wages: ["workers", "wages", "payouts", "jobs"],
@@ -134,6 +143,8 @@ const groupTables = {
 };
 const tableNames = {
   loads: ["Bills", "பில்கள்"],
+  approvals: ["Owner approval", "உரிமையாளர் ஒப்புதல்"],
+  unverified: ["Not verified", "சரிபார்க்காதவை"],
   customers: ["Customers", "வாடிக்கையாளர்கள்"],
   reservations: ["Credit reservations", "கடன் ஒதுக்கீடு"],
   receipts: ["Receipts", "ரசீதுகள்"],
@@ -242,28 +253,6 @@ const dateLabel = (day, ta, options = { day: "numeric", month: "short" }) =>
         timeZone: "Asia/Kolkata",
       }).format(new Date(day + "T12:00:00+05:30"))
     : "—";
-function Badge({ value, ta }) {
-  const map = {
-    Paid: "செலுத்தப்பட்டது",
-    Partial: "பகுதி வரவு",
-    Due: "நிலுவை",
-    Delivered: "விநியோகம்",
-    Dispatched: "வழியில்",
-    Returned: "திரும்பியது",
-    Reversed: "ரத்து",
-    Verified: "சரிபார்த்தது",
-    Pending: "காத்திருப்பு",
-    Open: "திறந்துள்ளது",
-    Final: "முடிந்தது",
-    Provisional: "தற்காலிகம்",
-  };
-  return (
-    <span className={"badge b-" + String(value).toLowerCase()}>
-      <i />
-      {ta ? map[value] || optionsTa[value] || value : value}
-    </span>
-  );
-}
 function Card({ label, value, detail, icon: Icon, tint }) {
   return (
     <div className="metric">
@@ -509,6 +498,8 @@ function columns(table, data, ta) {
             value={
               r.cancelled
                 ? "Cancelled"
+                : deliveryFor(data, r) !== "clear"
+                  ? "Not verified"
                 : r.due === 0
                   ? "Paid"
                   : r.due < r.total
@@ -518,6 +509,14 @@ function columns(table, data, ta) {
           />
         ),
       ],
+    ],
+    approvals: [
+      ["Customer", "வாடிக்கையாளர்", (r) => data.customers[r.customer]?.name || r.customer],
+      ["Bill total", "பில் மொத்தம்", (r) => M(r.total)],
+      ["To pay later", "பிறகு செலுத்த", (r) => M(r.amount ?? r.unpaid)],
+      ["Due date", "கெடு தேதி", (r) => D(r.dueDate)],
+      ["Asked by", "கேட்டவர்", (r) => P(r.uid)],
+      ["Status", "நிலை", (r) => <Badge ta={ta} value={r.status[0].toUpperCase() + r.status.slice(1)} />],
     ],
     customers: [
       ["Customer", "வாடிக்கையாளர்", (r) => r.name || r.id],
@@ -691,7 +690,7 @@ function columns(table, data, ta) {
     ],
     days: [
       ["Business date", "தேதி", key],
-      ["Status", "நிலை", (r) => r.status],
+      ["Status", "நிலை", (r) => <Badge ta={ta} value={r.status[0].toUpperCase() + r.status.slice(1)} />],
       ["Counted", "எண்ணிய பணம்", (r) => (r.counted == null ? "—" : M(r.counted))],
       [
         "Variance",
@@ -853,9 +852,11 @@ function Register({ table, rows, data, t, ta, act, canRename }) {
                     act(
                       table === "loads"
                         ? "print"
-                        : ["customers", "receipts"].includes(table)
-                          ? "statement"
-                          : "detail",
+                        : table === "approvals"
+                          ? "approval"
+                          : ["customers", "receipts"].includes(table)
+                            ? "statement"
+                            : "detail",
                       { row: r, table },
                     )
                   }
@@ -1145,8 +1146,6 @@ export default function App() {
   const data = state.cache?.data,
     actor = state.session;
   const stage = data?.settings.shop?.stage || "1a";
-  const previous = data?.settings.activeDay?.day;
-  const needsClose = previous && previous < businessDay() && data.days[previous]?.status !== "final";
   const visibleRelease = (id) =>
     !live ||
     ["1a", "1b", "1c", "2"].indexOf(stage) >=
@@ -1207,7 +1206,15 @@ export default function App() {
     );
   const table = tabs.includes(tab) ? tab : tabs[0];
   const queue = state.cache.queue || [];
-  const values = table === "queue" ? queue : Object.values(data[table] || {});
+  const openDayList = daysNotClosed(data),
+    waiting = waitingBills(data),
+    toVerify = unverified(data);
+  const openTab = (id, name) => {
+    go(id);
+    T(name);
+  };
+  const values =
+    table === "queue" ? queue : table === "unverified" ? toVerify : Object.values(data[table] || {});
   const filtered = values
     .slice()
     .reverse()
@@ -1221,6 +1228,8 @@ export default function App() {
           withNames(data, v, ta).toLowerCase().includes(q.toLowerCase()),
         ),
     );
+  if (table === "approvals")
+    filtered.sort((a, b) => (b.status === "waiting") - (a.status === "waiting"));
   return (
     <div className="app-shell">
       {mobile && (
@@ -1348,10 +1357,30 @@ export default function App() {
               </button>
             )}
           </div>
-          {needsClose && page !== "close" && (
+          {openDayList.length > 0 && (
             <div className="notice">
-              <span>{t("Finish the previous day before entering new sales", "புதிய விற்பனைக்கு முன் முந்தைய நாளை முடிக்கவும்")} · {previous}</span>
-              <button onClick={() => go("close")}>{t("Review close", "கணக்கை சரிபார்")}</button>
+              <span>
+                <b>{t("Not closed yet:", "இன்னும் முடிக்காத நாட்கள்:")} {openDayList.map((d) => dateLabel(d, ta)).join(", ")}</b>
+                {" · "}
+                {t("Sales can continue. The owner must count the drawer and close each day, oldest first.",
+                  "விற்பனையைத் தொடரலாம். உரிமையாளர் கல்லாவை எண்ணி, பழைய நாளில் இருந்து ஒவ்வொரு நாளையும் முடிக்க வேண்டும்.")}
+              </span>
+              {page !== "close" && <button onClick={() => go("close")}>{t("Review close", "கணக்கை சரிபார்")}</button>}
+            </div>
+          )}
+          {actor.role === "owner" && waiting.length > 0 && table !== "approvals" && (
+            <div className="notice">
+              <span>{t("Bills waiting for your approval:", "உங்கள் ஒப்புதலுக்குக் காத்திருக்கும் பில்கள்:")} <b>{waiting.length}</b></span>
+              <button onClick={() => openTab("sales", "approvals")}>{t("See bills", "பில்களைப் பார்")}</button>
+            </div>
+          )}
+          {roles.verify.includes(actor.role) && toVerify.length > 0 && table !== "unverified" && (
+            <div className="notice">
+              <span>
+                {t("UPI and Bank payments to verify:", "சரிபார்க்க வேண்டிய யூபிஐ / வங்கிப் பணம்:")}{" "}
+                <b>{toVerify.length} · {rupees(sum(toVerify, "amount"))}</b>
+              </span>
+              <button onClick={() => openTab("collections", "unverified")}>{t("See payments", "பணத்தைப் பார்")}</button>
             </div>
           )}
           {(state.lastError || queue.length > 0) && (
@@ -1491,15 +1520,19 @@ export default function App() {
                     />
                   </label>
                 </div>
-                <Register
-                  table={table}
-                  canRename={actor.role === "owner"}
-                  rows={filtered}
-                  act={act}
-                  data={data}
-                  t={t}
-                  ta={ta}
-                />
+                {table === "unverified" ? (
+                  <UnverifiedList {...{ rows: filtered, data, actor, t, ta, act }} />
+                ) : (
+                  <Register
+                    table={table}
+                    canRename={actor.role === "owner"}
+                    rows={filtered}
+                    act={act}
+                    data={data}
+                    t={t}
+                    ta={ta}
+                  />
+                )}
               </section>
             </>
           )}
@@ -1535,8 +1568,22 @@ export default function App() {
           />
         ) : modal.id === "import" ? (
           <OpeningImport t={t} onClose={() => A(null)} />
+        ) : modal.id === "approval" ? (
+          <Approval
+            {...{ row: modal.row, data, actor, t, ta, act }}
+            onSaved={(r, type) =>
+              S(
+                type === "approveBill"
+                  ? t("Bill approved", "பில் ஏற்கப்பட்டது")
+                  : t("Bill refused", "பில் மறுக்கப்பட்டது"),
+              )
+            }
+            onClose={() => A((open) => (open === modal ? null : open))}
+          />
         ) : modal.id === "print" ? (
           <PrintBill
+            actor={actor}
+            act={act}
             row={modal.row}
             data={data}
             ta={ta}
@@ -1636,7 +1683,9 @@ export default function App() {
             onClose={() => A(null)}
             onSaved={(r) =>
               S(
-                (r.bill ? t("Bill ", "பில் ") + r.bill + " · " : "") + (r.status === "review"
+                (r.bill ? t("Bill ", "பில் ") + r.bill + " · " : "") + (r.status === "waiting"
+                  ? t("Waiting for owner approval. Do not deliver yet.", "உரிமையாளர் ஒப்புதலுக்குக் காத்திருக்கிறது. இன்னும் விநியோகிக்க வேண்டாம்.")
+                  : r.status === "review"
                   ? say(r.reason, ta)
                   : r.receiptNumber
                     ? t("Receipt ", "ரசீது ") +

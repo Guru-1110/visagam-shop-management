@@ -1291,3 +1291,24 @@ select {
   .page-heading { flex-wrap: wrap; }
   .metric small { overflow-wrap: anywhere; }
 }
+
+.b-not-verified, .b-waiting, .b-may-deliver { background: #fbf0d5; color: #8b651d; }
+.b-do-not-deliver, .b-refused { background: #f8e5df; color: #a24831; }
+.b-approved { background: #e8f1e4; color: #4a6c44; }
+.pay-ways { display: flex; flex-wrap: wrap; gap: .5rem; }
+.pay-ways [aria-pressed="true"] { background: #105451; border-color: #105451; color: #fff; }
+.bill-total + .form-grid { margin-bottom: 14px; }
+.pay-note { font-size: 13px; line-height: 1.5; margin: 10px 0; }
+.form-body .callout { margin: 10px 0; line-height: 1.5; }
+.approve-field { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid #105451; border-radius: 6px; font-weight: 600; }
+.approve-field input { width: 20px; height: 20px; flex: none; }
+.approval { margin-bottom: 16px; padding: 0; grid-template-columns: minmax(128px, 1fr) 1.4fr; }
+.verify-list { list-style: none; margin: 0; padding: 0; }
+.verify-list li { display: grid; gap: 6px; padding: 14px 22px; border-top: 1px solid var(--line); font-size: 13px; }
+.verify-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
+.verify-line b { font-size: 15px; }
+.kept-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.row-actions button { border: 1px solid #c8d0c6; border-radius: 6px; padding: 9px 12px; font-weight: 600; font-size: 13px; background: #fff; }
+@media print { .row-actions { display: none; } }
+.modal-foot { flex-wrap: wrap; }

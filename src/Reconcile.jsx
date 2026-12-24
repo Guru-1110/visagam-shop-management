@@ -1,11 +1,12 @@
 import React, { useState } from "react";
 import { ClipboardCheck, Download, FileUp } from "lucide-react";
-import { businessDay } from "../functions/ledger.js";
+import { businessDay, signedOff } from "../functions/ledger.js";
+import { closingDay } from "./bills.js";
 import { Modal, rupees } from "./Entry.jsx";
 import { submit } from "./store.js";
 import { deviceName, personName } from "./names.js";
 export function Reconcile({ data, actor, t, ta, queue }) {
-  const day = data.settings.activeDay?.day || businessDay(),
+  const day = closingDay(data),
     d = data.days[day] || {},
     counted = d.counted != null;
   const entries = (t) => Object.values(data[t] || {}),
@@ -18,13 +19,16 @@ export function Reconcile({ data, actor, t, ta, queue }) {
         .map((n) => b.id + "-" + n),
     );
   const devices = entries("devices").filter(
-      (v) => v.active && v.expected !== false && v.submitted !== day,
+      (v) => v.active && v.expected !== false && !signedOff(v, day),
     ),
     digital = entries("receipts").filter((r) => !r.verified && !r.reversed);
   const final = d.status === "final";
   const custody = final && d.custody ? d.custody : entries("funds");
-  const expected =
-    d.status === "final" ? d.expected : data.funds.drawer?.balance;
+  // Cash that came in on the days after this one is in the drawer too.
+  const later = entries("days").reduce((n, x) => n + (x.id > day ? x.cash || 0 : 0), 0),
+    drawer = data.funds.drawer?.balance,
+    laterInCount = counted && d.physical != null ? d.physical - d.counted : 0;
+  const expected = final ? d.expected : drawer == null ? null : drawer - later;
   return (
     <section className="panel recon">
       <div className="panel-heading">
@@ -33,7 +37,10 @@ export function Reconcile({ data, actor, t, ta, queue }) {
       </div>
       <div className="recon-grid">
         {[
-          [t("Physical count", "எண்ணிய பணம்"), counted ? rupees(d.counted) : "—"],
+          [t("Physical count", "எண்ணிய பணம்"), counted ? rupees(d.physical ?? d.counted) : "—"],
+          ...(laterInCount
+            ? [[t("Cash of later days", "அடுத்த நாட்களின் பணம்"), rupees(laterInCount)]]
+            : []),
           [
             t("Expected drawer", "கல்லா இருப்பு"),
             counted && expected != null ? rupees(expected) : "—",
@@ -127,6 +134,9 @@ export function Statement({ row, table, data, t, ta, onClose, onReverse }) {
                 <b>{rupees(amt)}</b>
               </div>
             ))}
+            {row.held && row.available > 0 && (
+              <p>{t("Kept for the customer:", "வாடிக்கையாளருக்காக வைத்துள்ளது:")} {rupees(row.available)}</p>
+            )}
             <p hidden={!!row.reversed}>
               {row.verified
                 ? t("Verified", "உறுதி செய்யப்பட்டது")
