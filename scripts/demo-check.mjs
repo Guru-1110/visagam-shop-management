@@ -147,6 +147,7 @@ const checks = {
     // The sample has one UPI payment to verify.
     await page.locator("tbody tr").filter({ hasText: "Valli Homes" }).getByRole("button", { name: /View details/ }).click();
     await dialog.getByText("Payment not verified. Do not deliver yet").waitFor();
+    assert.equal(await dialog.getByText("GSTIN").count(), 0, "GSTIN shows only when it is set");
     await dialog.getByRole("button", { name: "Verify" }).click();
     await dialog.getByRole("button", { name: "Save entry" }).click();
     await dialog.waitFor({ state: "hidden" });

@@ -302,6 +302,7 @@ function Dashboard({ data, ta, t, go, act, actor }) {
             <li>{t("Open New bill. Enter Demo Kumar and a delivery site.", "புதிய பில்லில் பெயர் மற்றும் இடத்தை உள்ளிடவும்.")}</li>
             <li>{t("Choose Cement and enter 2 bags. Check the total of ₹780.", "சிமெண்ட் 2 மூட்டை தேர்வு செய்து ₹780 சரிபார்க்கவும்.")}</li>
             <li>{t("Choose Paid in full · Cash, then Save entry. Open the bill below to print it.", "முழு ரொக்கப் பணம் தேர்வு செய்து சேமிக்கவும். கீழே பில்லைத் திறந்து அச்சிடவும்.")}</li>
+            <li>{t("Choose Cashier above and save another bill with Pay later. Then choose Owner to approve it.", "மேலே காசாளரைத் தேர்ந்தெடுத்து, “பிறகு செலுத்துவார்” மூலம் இன்னொரு பில்லைச் சேமிக்கவும். பிறகு உரிமையாளராக அதை ஏற்கவும்.")}</li>
           </ol>
         </details>
       )}
@@ -1362,8 +1363,8 @@ export default function App() {
               <span>
                 <b>{t("Not closed yet:", "இன்னும் முடிக்காத நாட்கள்:")} {openDayList.map((d) => dateLabel(d, ta)).join(", ")}</b>
                 {" · "}
-                {t("Sales can continue. The owner must count the drawer and close each day, oldest first.",
-                  "விற்பனையைத் தொடரலாம். உரிமையாளர் கல்லாவை எண்ணி, பழைய நாளில் இருந்து ஒவ்வொரு நாளையும் முடிக்க வேண்டும்.")}
+                {t("Sales can continue. Count the drawer and close each day, oldest first.",
+                  "விற்பனையைத் தொடரலாம். கல்லாவை எண்ணி, பழைய நாளில் இருந்து ஒவ்வொரு நாளையும் முடிக்கவும்.")}
               </span>
               {page !== "close" && <button onClick={() => go("close")}>{t("Review close", "கணக்கை சரிபார்")}</button>}
             </div>

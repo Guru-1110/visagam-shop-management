@@ -347,8 +347,17 @@ test("credit within the limit saves, unless the customer is overdue or has an un
     s.run("reserveCredit", { customer: "Regular", forDevice: "cashier-phone", amount: 100000 }),
     /explain/i,
   );
+  // JCB work on credit follows the same rule.
+  await s.run("vehicle", { vehicle: "JCB 1", kind: "JCB", ownership: "Owned" });
+  const jcb = () =>
+    s.run("jcb", {
+      vehicle: "JCB 1", customer: "Regular", site: "Site", dueDate: week, minutes: 60,
+      breaks: 0, travelMinutes: 0, distance: 0, rate: 90000, method: "Free",
+    });
+  await assert.rejects(jcb(), /owner approval|credit/i);
   await s.cash(200000);
   assert.equal((await regular(1)).status, "posted", "approved bill is paid");
+  assert.equal((await jcb()).status, "posted");
 });
 
 // Waiting for the owner.

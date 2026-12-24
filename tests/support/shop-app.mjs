@@ -15,6 +15,7 @@ const root = await mkdtemp(join(tmpdir(), "visagam-check-"));
 process.env.VITE_SUPABASE_URL = shop.url;
 process.env.VITE_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_local";
 process.env.VITE_SHOP_ID = "visagam";
+process.env.VITE_SHOP_GSTIN = "33TESTONLY0000Z";
 await build({
   mode: "shop-check",
   // This folder has no .env files, so the live settings cannot be picked up.

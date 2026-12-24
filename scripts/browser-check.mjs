@@ -53,6 +53,7 @@ try {
   await dlg.getByPlaceholder("Type a name or choose a saved customer").fill("Murugan Builders");
   await dlg.getByRole("button", { name: "More details" }).click();
   await dlg.getByLabel("Load reference").fill("LOAD-BROWSER");
+  await dlg.getByRole("button", { name: "Pay later" }).click();
   await dlg.getByRole("button", { name: "Save entry" }).click();
   await dlg.waitFor({ state: "hidden" });
   await p.getByRole("button", { name: "View all bills" }).click();

@@ -162,7 +162,10 @@ const checks = {
     await o.go("Sales & bills");
     await o.row("Valli").getByText("Not verified").waitFor();
     await o.details("Valli");
-    const totals = dialog.locator(".invoice-totals");
+    const totals = dialog.locator(".invoice-totals"),
+      printed = dialog.locator(".print-bill");
+    await printed.getByText("GSTIN 33TESTONLY0000Z").waitFor();
+    assert(!/tax invoice/i.test(await printed.innerText()));
     await dialog.getByText("Payment not verified. Do not deliver yet").waitFor();
     assert.match(await totals.innerText(), /Paid\s+₹2,000\s+Balance due\s+₹3,000\s+Of this, being verified \(UPI\)\s+₹3,000/);
     await dialog.getByRole("button", { name: "Close" }).click();

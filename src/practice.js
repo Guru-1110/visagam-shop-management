@@ -54,10 +54,11 @@ export async function practiceData() {
     "R. Meenakshi",
     "Pandian Construction",
   ];
-  for (const customer of people)
+  for (const [i, customer] of people.entries())
     await emit(
       "customer",
-      { customer, limit: 20000000, collector: "Kumar" },
+      // Made-up numbers, so credit does not ask a regular customer for one.
+      { customer, limit: 20000000, collector: "Kumar", phone: "900000001" + i },
       first,
     );
   await emit(
@@ -220,6 +221,7 @@ export async function practiceData() {
     customer: "Valli Homes",
     site: "North Street",
     quantity: 10000,
+    bill: "VB-1058",
     load: "L-2502",
     digital: 390000,
     digitalMode: "UPI",
