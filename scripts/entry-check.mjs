@@ -1,7 +1,7 @@
 // Checks the owner's, cashier's and driver's screens in the shared app.
 import assert from "node:assert/strict";
 import { businessDay } from "../functions/ledger.js";
-import { phone, runChecks, setup, shop } from "../tests/support/shop-app.mjs";
+import { person, runChecks, setup, shop } from "../tests/support/shop-app.mjs";
 
 const people = {};
 await setup("vehicle", { vehicle: "Tractor 1", kind: "Tractor", ownership: "Owned" });
@@ -13,52 +13,6 @@ for (const customer of ["Buyer", "Second buyer"])
 for (const [key, name, role] of [["kumar", "Kumar", "driver"], ["ravi", "", "driver"]])
   people[key] = shop.addUser(key + "-old@example.test", { role, ...(name && { name }) });
 
-async function person(name, role) {
-  const p = await phone(name, { role });
-  const { page } = p,
-    dialog = page.getByRole("dialog"),
-    // The box next to a label. The label's own text also holds the dropdown's options.
-    box = (label) =>
-      dialog
-        .locator("label")
-        .filter({ has: page.locator("span").getByText(label, { exact: true }) })
-        .locator("select, input");
-  return Object.assign(p, {
-    dialog,
-    box,
-    go: async (title) => {
-      await page.getByRole("button", { name: /Open navigation/ }).click();
-      await page.locator(".sidebar").getByRole("button", { name: title }).click();
-    },
-    tab: (title) => page.locator(".tabs").getByRole("button", { name: title, exact: true }).click(),
-    // Opens a form from the page's main button, first action or "More actions".
-    act: async (title) => {
-      const more = page.getByText("More actions");
-      const button = page.locator(".content").getByRole("button", { name: title, exact: true }).first();
-      if (!(await button.isVisible())) await more.click();
-      await button.click();
-      await dialog.waitFor();
-      await p.fits(title);
-    },
-    // Every box must be inside the phone's screen, not cut off at the edge.
-    fits: async (title) => {
-      const cut = await dialog.evaluate((d) => {
-        const edge = d.getBoundingClientRect().right;
-        return [...d.querySelectorAll("input, select, textarea")]
-          .filter((x) => x.getBoundingClientRect().right > edge)
-          .map((x) => x.closest("label")?.querySelector("span")?.textContent || x.name || x.type);
-      });
-      assert.deepEqual(cut, [], title + ": boxes cut off");
-    },
-    choose: (label, option) => box(label).selectOption(option),
-    fill: (label, value) => box(label).fill(value),
-    save: async () => {
-      await dialog.getByRole("button", { name: "Save entry" }).click();
-      await dialog.waitFor({ state: "hidden" });
-    },
-    options: (label) => box(label).locator("option").allTextContents(),
-  });
-}
 const last = (table) => Object.values(shop.table(table)).at(-1);
 
 const checks = {

@@ -74,7 +74,7 @@ const checks = {
     await v.ctx.clock.setFixedTime(morning + oneDay);
     await v.page.reload();
     await v.page.getByText(/25 December 2026/i).waitFor();
-    assert.equal(await v.page.getByText("Finish the previous day").count(), 0);
+    assert.equal(await v.page.getByText("Not closed yet").count(), 0);
     await bill(v.page, "Second day visitor");
     assert(await hasBill(v.page, "Second day visitor"));
     assert(!(await hasBill(v.page, "First day visitor")));
@@ -123,6 +123,34 @@ const checks = {
     assert(await hasBill(owner, "Shared customer"));
     await go(owner, "Collections");
     await owner.locator("tbody tr").filter({ hasText: "₹1,234" }).getByText("Kumar").waitFor();
+    assert.deepEqual(v.errors, []);
+  },
+  "a cashier's credit bill waits, and the owner approves it; unverified UPI money stops delivery": async () => {
+    const v = await visitor(),
+      { page } = v,
+      dialog = page.getByRole("dialog");
+    await as(page, "Cashier");
+    await fillBill(page, "Credit visitor");
+    await dialog.getByRole("button", { name: "Pay later" }).click();
+    await dialog.getByLabel("Customer’s phone number").fill("9876500001");
+    await dialog.getByRole("button", { name: "Send for approval" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert(!(await hasBill(page, "Credit visitor")));
+    await as(page, "Owner");
+    await page.getByRole("button", { name: "See bills" }).click();
+    const row = page.locator("tbody tr").filter({ hasText: "Credit visitor" });
+    await row.getByRole("button", { name: /View details/ }).click();
+    await dialog.getByRole("button", { name: /^Approve ₹/ }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await row.getByText("Approved").waitFor();
+    assert(await hasBill(page, "Credit visitor"));
+    // The sample has one UPI payment to verify.
+    await page.locator("tbody tr").filter({ hasText: "Valli Homes" }).getByRole("button", { name: /View details/ }).click();
+    await dialog.getByText("Payment not verified. Do not deliver yet").waitFor();
+    await dialog.getByRole("button", { name: "Verify" }).click();
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.locator("tbody tr").filter({ hasText: "Valli Homes" }).getByText("Paid").waitFor();
     assert.deepEqual(v.errors, []);
   },
   "reset clears the visitor's entries in every open tab": async () => {

@@ -92,6 +92,72 @@ export async function phone(name, { clock = false, role = "cashier", approved } 
   return self;
 }
 
+// A phone with short commands for the menus and forms.
+export async function person(name, role) {
+  const p = await phone(name, { role });
+  const { page } = p,
+    dialog = page.getByRole("dialog"),
+    // The box next to a label. The label's own text also holds the dropdown's options.
+    box = (label) =>
+      dialog
+        .locator("label")
+        .filter({ has: page.locator("span").getByText(label, { exact: true }) })
+        .locator("select, input");
+  return Object.assign(p, {
+    dialog,
+    box,
+    go: async (title) => {
+      await page.getByRole("button", { name: /Open navigation/ }).click();
+      await page.locator(".sidebar").getByRole("button", { name: title }).click();
+    },
+    tab: (title) => page.locator(".tabs").getByRole("button", { name: title, exact: true }).click(),
+    // Opens a form from the page's main button, first action or "More actions".
+    act: async (title) => {
+      const more = page.getByText("More actions");
+      const button = page.locator(".content").getByRole("button", { name: title, exact: true }).first();
+      if (!(await button.isVisible())) await more.click();
+      await button.click();
+      await dialog.waitFor();
+      await p.fits(title);
+    },
+    // Fetches the newest records now, instead of waiting for the next minute.
+    refresh: async () => {
+      await page.reload();
+      await overview(page).waitFor();
+      const seen = Math.max(0, ...Object.values(shop.table("events")).map((x) => x.at));
+      await page.waitForFunction(
+        async (seen) => {
+          const db = await new Promise((ok) => (indexedDB.open("visagam-fresh-v1").onsuccess = (e) => ok(e.target.result)));
+          const saved = await new Promise(
+            (ok) => (db.transaction("workspaces").objectStore("workspaces").getAll().onsuccess = (e) => ok(e.target.result)),
+          );
+          db.close();
+          return saved.some((x) => x.updated >= seen);
+        },
+        seen,
+        { polling: 100 },
+      );
+    },
+    // Every box must be inside the phone's screen, not cut off at the edge.
+    fits: async (title) => {
+      const cut = await dialog.evaluate((d) => {
+        const edge = d.getBoundingClientRect().right;
+        return [...d.querySelectorAll("input, select, textarea")]
+          .filter((x) => x.getBoundingClientRect().right > edge)
+          .map((x) => x.closest("label")?.querySelector("span")?.textContent || x.name || x.type);
+      });
+      assert.deepEqual(cut, [], title + ": boxes cut off");
+    },
+    choose: (label, option) => box(label).selectOption(option),
+    fill: (label, value) => box(label).fill(value),
+    save: async () => {
+      await dialog.getByRole("button", { name: "Save entry" }).click();
+      await dialog.waitFor({ state: "hidden" });
+    },
+    options: (label) => box(label).locator("option").allTextContents(),
+  });
+}
+
 export const runChecks = (checks) =>
   runAll(checks, async () => {
     await browser.close();
