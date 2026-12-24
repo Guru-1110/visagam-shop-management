@@ -151,6 +151,27 @@ async function need(db, t, k) {
   assert(x, "Unknown " + t + " reference: " + k);
   return x;
 }
+// Staff type names with different capitals and spaces.
+export const sameName = (a, b) =>
+  String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+// The saved record a chosen ID or a typed name stands for. Null when none, or more than one, fits.
+async function known(db, t, value, fits = () => true) {
+  if (!String(value ?? "").trim()) return null;
+  const rows = (await db.all(t)).filter(fits);
+  const exact = rows.find((x) => x.id === value);
+  if (exact) return exact;
+  const similar = rows.filter(
+    (x) => sameName(x.id, value) || sameName(x.name ?? "", value),
+  );
+  return similar.length === 1 ? similar[0] : null;
+}
+const isDriver = (m) => m.role === "driver" && m.active;
+async function supplierFor(db, p, chosen, actor) {
+  if (p.newSupplier == null) return (await known(db, "suppliers", chosen))?.id;
+  assert(actor.role === "owner", "Only the owner can add a supplier");
+  const typed = name(p.newSupplier, "Supplier name");
+  return (await known(db, "suppliers", typed))?.id || typed;
+}
 async function fund(db, id, delta) {
   const old = await db.get("funds", id);
   const balance = (old?.balance || 0) + delta;
@@ -298,6 +319,12 @@ export async function post(db, e, actor, now = Date.now()) {
     });
     return record("review", reason);
   }
+  // An entry from an older app, or one made with no signal, has already happened in the
+  // shop. The owner reviews it, so it is never refused. Nothing may be changed before this.
+  function unknownName(message) {
+    assert(e.format !== 2 || e.offline, message);
+    return review(message);
+  }
   if (d.status === "final" || (day < today && !(await db.get("days", day))))
     return review("Late entry for a closed or prior day");
   const activeDay = await db.get("settings", "activeDay");
@@ -415,6 +442,20 @@ export async function post(db, e, actor, now = Date.now()) {
         "Unpaid wage",
         "Godown stock",
       ]);
+      const subject =
+        kind === "Drawer"
+          ? "drawer"
+          : kind === "Driver cash"
+            ? (await known(db, "members", p.subject, isDriver))?.id
+            : kind === "Supplier due"
+              ? await supplierFor(
+                  db,
+                  { newSupplier: p.newSupplier ?? p.subject },
+                  "",
+                  actor,
+                )
+              : name(p.subject);
+      if (!subject) return unknownName("Choose a driver from the staff list");
       if (!(await reference(db, "opening", ref, id))) {
         const claim = await db.get("refs", key("opening", ref));
         const original = await db.get("events", claim.event);
@@ -426,7 +467,6 @@ export async function post(db, e, actor, now = Date.now()) {
           return record("posted", "Opening already imported");
         return review("Opening reference conflicts with an earlier import");
       }
-      const subject = kind === "Drawer" ? "drawer" : name(p.subject);
       const amount =
         kind === "Godown stock" ? qty(p.quantity) : money(p.amount);
       if (["Drawer", "Driver cash"].includes(kind))
@@ -447,7 +487,7 @@ export async function post(db, e, actor, now = Date.now()) {
       }
       if (kind === "Supplier due") {
         const s = await db.get("suppliers", subject);
-        db.set("suppliers", subject, { due: (s?.due || 0) + amount });
+        db.set("suppliers", subject, { ...s, due: (s?.due || 0) + amount });
       }
       if (kind === "Unpaid wage") {
         const w = await need(db, "workers", subject);
@@ -679,14 +719,25 @@ export async function post(db, e, actor, now = Date.now()) {
           type === "vehicleCost"
             ? "Vehicle"
             : option(p.kind, ["Wages", "Supplier", "Fuel", "Expense"]);
-      const who = name(p.subject);
+      const who =
+        kind === "Wages"
+          ? (await known(db, "workers", p.subject))?.id
+          : kind === "Supplier"
+            ? await supplierFor(db, p, p.subject, actor)
+            : name(p.subject);
+      if (!who)
+        return unknownName(
+          kind === "Wages"
+            ? "Choose a worker from the list"
+            : "Choose a supplier from the list",
+        );
       if (kind === "Wages") {
         const w = await db.get("workers", who);
-        if (w) db.set("workers", who, { ...w, due: w.due - amount });
+        db.set("workers", who, { ...w, due: w.due - amount });
       }
       if (kind === "Supplier") {
         const s = await db.get("suppliers", who);
-        db.set("suppliers", who, { due: (s?.due || 0) - amount });
+        db.set("suppliers", who, { ...s, due: (s?.due || 0) - amount });
       }
       if (kind === "Vehicle") {
         await need(db, "vehicles", who);
@@ -888,10 +939,22 @@ export async function post(db, e, actor, now = Date.now()) {
       const m = await need(db, "stock", p.material),
         q = qty(p.quantity),
         slip = name(p.ref);
+      const outsideDriver =
+        p.outsideDriver == null ? "" : name(p.outsideDriver, "Driver name");
+      const driver = outsideDriver
+        ? ""
+        : (await known(db, "members", p.driver, isDriver))?.id;
+      if (driver == null)
+        return unknownName("Choose a driver from the staff list");
+      const supplier =
+        route === "Godown → customer"
+          ? ""
+          : await supplierFor(db, p, p.supplier, actor);
+      if (supplier == null)
+        return unknownName("Choose a supplier from the list");
       if (!(await reference(db, "dispatch", slip, id)))
         return review("Dispatch slip already used");
       const v = await need(db, "vehicles", p.vehicle);
-      const driver = name(p.driver);
       if (route !== "Quarry → godown") {
         const l = await need(db, "loads", p.load);
         assert(
@@ -928,16 +991,18 @@ export async function post(db, e, actor, now = Date.now()) {
         assert(m.quantity >= q, "Insufficient stock");
         db.set("stock", m.id, { ...m, quantity: m.quantity - q });
       }
-      if (route !== "Godown → customer") {
-        const supplier = name(p.supplier),
-          s = await db.get("suppliers", supplier);
+      if (supplier) {
+        const s = await db.get("suppliers", supplier);
         db.set("suppliers", supplier, {
+          ...s,
           due: (s?.due || 0) + money(p.cost || 0) + money(p.freight || 0),
         });
       }
       db.set("trips", id, {
         ...p,
         driver,
+        outsideDriver,
+        supplier,
         vehicle: v.id,
         ref: slip,
         day,
@@ -986,8 +1051,9 @@ export async function post(db, e, actor, now = Date.now()) {
       break;
     }
     case "worker": {
-      const worker = name(p.worker),
-        w = await db.get("workers", worker);
+      const typed = name(p.worker),
+        w = await known(db, "workers", typed),
+        worker = w?.id || typed;
       const paid = (await db.where("payouts", "subject", worker))
         .filter((x) => x.kind === "Wages")
         .reduce((a, x) => a + x.amount, 0);

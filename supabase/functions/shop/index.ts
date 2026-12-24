@@ -5,6 +5,7 @@ import {
   name,
   post,
   businessDay,
+  sameName,
 } from "../_shared/ledger.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, {
@@ -87,6 +88,11 @@ Deno.serve(async (req) => {
         const data = emptyData();
         for (const t of allTables) {
           if (["refs", "evidence", "messages"].includes(t)) continue;
+          // A cashier pays wages, so they choose a worker but do not see rates or dues.
+          if (t === "workers" && actor.role === "cashier") {
+            for (const { id } of await list(t)) data.workers[id] = { id };
+            continue;
+          }
           if (
             actor.role !== "owner" &&
             ["reviews", "wages", "workers", "costs"].includes(t)
@@ -100,6 +106,7 @@ Deno.serve(async (req) => {
               "books",
               "funds",
               "devices",
+              "members",
               "events",
               "customers",
             ].includes(t)
@@ -112,7 +119,7 @@ Deno.serve(async (req) => {
                   ? row.collector === uid || row.collectors?.includes(uid)
                   : t === "devices"
                     ? row.id === device
-                    : t === "funds"
+                    : ["funds", "members"].includes(t)
                       ? row.id === uid
                       : t === "trips"
                         ? row.driver === uid
@@ -172,12 +179,28 @@ Deno.serve(async (req) => {
       } else if (method === "staffAccess") {
         if (actor.role !== "owner" || typeof p.active !== "boolean") deny();
         const id = name(p.id);
-        if (p.kind === "member") {
+        // Older apps send no name, so keep the saved one.
+        const title = async (table, prior) => {
+          if (p.name == null) return prior?.name;
+          const chosen = name(p.name, "Name");
           if (
-            !["driver", "deputy", "cashier"].includes(p.role) ||
-            id === uid ||
-            (await get("members", id))?.role === "owner"
+            (await list(table)).some(
+              (x) => x.active && x.id !== id && sameName(x.name ?? "", chosen),
+            )
           )
+            throw Error("That name is already in use");
+          return chosen;
+        };
+        const member = await get("members", id);
+        if (p.kind === "member" && member?.role === "owner") {
+          // An owner's access cannot be changed here, only their name.
+          if (p.name == null) deny();
+          db.set("members", id, {
+            ...member,
+            name: await title("members", member),
+          });
+        } else if (p.kind === "member") {
+          if (!["driver", "deputy", "cashier"].includes(p.role) || id === uid)
             deny();
           if (
             p.active &&
@@ -187,7 +210,12 @@ Deno.serve(async (req) => {
             )
           )
             throw Error("One active deputy allowed");
-          db.set("members", id, { role: p.role, active: p.active });
+          db.set("members", id, {
+            ...member,
+            role: p.role,
+            active: p.active,
+            name: await title("members", member),
+          });
         } else if (p.kind === "device") {
           if (
             !(await get("members", name(p.uid)))?.active ||
@@ -201,6 +229,7 @@ Deno.serve(async (req) => {
             uid: p.uid,
             expected: true,
             active: p.active,
+            name: await title("devices", prior),
           });
         } else deny();
         db.set("accessHistory", crypto.randomUUID(), {

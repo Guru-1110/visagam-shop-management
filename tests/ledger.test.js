@@ -251,7 +251,7 @@ test("stock reservations protect concurrent dispatch and direct supply bypasses 
     ...base,
     ref: "D3",
     route: "Quarry → customer",
-    supplier: "Quarry",
+    newSupplier: "Quarry",
     cost: 100000,
     freight: 20000,
   });
@@ -320,4 +320,69 @@ test("billing creates a typed customer and reuses that account on the next bill"
   await f.sale("second", { ...payment, serial: 2 });
   assert.equal(f.data.customers["New buyer"].limit, 0);
   assert.equal(f.data.loads.first.customer, f.data.loads.second.customer);
+});
+
+const now2 = { format: 2 };
+test("paying wages to a name that is not a worker is refused and moves no cash", async () => {
+  const f = await fixture();
+  await f.run("worker", { worker: "Kumar", basis: "Day", rate: 80000 });
+  await f.run("wage", { worker: "Kumar", kind: "Full", ref: "Day 1" });
+  await assert.rejects(
+    f.run("payout", { kind: "Wages", subject: "Kumaran", amount: 80000 }, f.actor, now2),
+    /worker/,
+  );
+  assert.equal(f.data.funds.drawer, undefined);
+  await f.run("payout", { kind: "Wages", subject: "kumar", amount: 80000 }, f.actor, now2);
+  assert.equal(f.data.workers.Kumar.due, 0);
+  // Setting the rate again with different capitals must not create a second worker.
+  await f.run("worker", { worker: "KUMAR", basis: "Day", rate: 90000 });
+  assert.deepEqual(Object.keys(f.data.workers), ["Kumar"]);
+});
+test("only the owner adds a supplier, and different capitals do not make a second one", async () => {
+  const f = await fixture(),
+    cashier = { ...f.actor, uid: "devi", role: "cashier", device: "till" };
+  const pay = (p, who = f.actor) =>
+    f.run("payout", { kind: "Supplier", amount: 10000, ...p }, who, now2);
+  await assert.rejects(pay({ subject: "Blue Quarry" }), /supplier/);
+  await assert.rejects(pay({ newSupplier: "Blue Quarry" }, cashier), /owner/);
+  await pay({ newSupplier: "Blue Quarry" });
+  await pay({ newSupplier: "blue quarry" });
+  await pay({ subject: "Blue Quarry" }, cashier);
+  assert.deepEqual(Object.keys(f.data.suppliers), ["Blue Quarry"]);
+  assert.equal(f.data.suppliers["Blue Quarry"].due, -30000);
+  assert.equal(Object.values(f.data.payouts)[0].subject, "Blue Quarry");
+});
+test("a trip needs an active staff driver or a named outside driver", async () => {
+  const f = await fixture();
+  await f.run("vehicle", { vehicle: "Lorry", kind: "Lorry", ownership: "Hired" });
+  const trip = (ref, p) =>
+    f.run("trip", {
+      ref, route: "Quarry → godown", vehicle: "Lorry", material: "Sand",
+      quantity: 1000, newSupplier: "Quarry", ...p,
+    }, f.actor, now2);
+  await assert.rejects(trip("D1", { driver: "Nobody" }), /driver/);
+  await assert.rejects(trip("D1", { driver: "father" }), /driver/);
+  // A blank name must not pick the only driver who has no name yet.
+  f.data.members.Ravi.name = "Ravi";
+  await assert.rejects(trip("D1", { driver: "" }), /driver/);
+  await assert.rejects(trip("D1", {}), /driver/);
+  await assert.rejects(trip("D1", { outsideDriver: " " }), /Driver name/);
+  f.data.members.Ravi.active = false;
+  await assert.rejects(trip("D1", { driver: "Ravi" }), /driver/);
+  const outside = await trip("D1", { outsideDriver: "Raju" });
+  assert.equal(f.data.trips[outside.id].driver, "");
+  assert.equal(f.data.trips[outside.id].outsideDriver, "Raju");
+  const staff = await trip("D2", { driver: "Kumar" });
+  assert.equal(f.data.trips[staff.id].driver, "Kumar");
+});
+test("opening driver cash belongs to the driver, not to a typed name", async () => {
+  const f = await fixture();
+  f.data.members.Kumar.name = "Kumar S";
+  const cash = (ref, subject) =>
+    f.run("opening", {
+      kind: "Driver cash", ref, subject, amount: 5000, ownerSign: "a", accountant: "b",
+    }, f.actor, now2);
+  await cash("O1", "kumar s");
+  await assert.rejects(cash("O2", "Unknown"), /driver/);
+  assert.equal(f.data.funds.Kumar.balance, 5000);
 });
