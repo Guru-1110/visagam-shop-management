@@ -183,6 +183,40 @@ const checks = {
     for (const role of ["உரிமையாளர்", "காசாளர்", "ஓட்டுநர்"]) (await as(page, role), await fits(role));
     assert.deepEqual(v.errors, []);
   },
+  "several items on one bill; with no signal a slip prints, and the bill gets the same code later": async () => {
+    const v = await visitor(),
+      { page } = v,
+      dialog = page.getByRole("dialog");
+    // The sample bill with three items is one row, partly paid.
+    await go(page, "Sales & bills");
+    const sample = page.locator("tbody tr").filter({ hasText: "VB-1059" });
+    assert.equal(await sample.count(), 1);
+    await sample.getByText("3 items").waitFor();
+    await sample.getByText("Partial").waitFor();
+    await v.ctx.setOffline(true);
+    await fillBill(page, "Slip visitor");
+    await dialog.getByRole("button", { name: "Add item" }).click();
+    await dialog.locator("fieldset").nth(1).getByLabel("Material").selectOption("Cement");
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.evaluate(() => (window.print = () => {}));
+    await page.locator(".saved-panel").getByRole("button", { name: "Print provisional slip" }).click();
+    await dialog.getByText("Not a final bill").waitFor();
+    const code = await dialog.locator(".paper-facts .strong dd").first().textContent();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    assert.equal(await page.locator("tbody tr").filter({ hasText: "Slip visitor" }).count(), 0, "not a bill yet");
+    // Another person has another phone, so the waiting entry is not on it.
+    await as(page, "Cashier");
+    assert.equal(await page.getByText("awaiting sync").count(), 0);
+    await as(page, "Owner");
+    await page.getByText("awaiting sync").waitFor();
+    await v.ctx.setOffline(false);
+    await page.getByText("awaiting sync").waitFor({ state: "detached" });
+    await go(page, "Sales & bills");
+    await page.locator("tbody tr").filter({ hasText: "Slip visitor" }).getByRole("button", { name: /View details/ }).click();
+    await dialog.locator(".paper").getByText(code, { exact: true }).waitFor();
+    assert.deepEqual(v.errors, []);
+  },
   "works with no signal, and never contacts another site": async () => {
     const v = await visitor();
     await v.page.evaluate(() => navigator.serviceWorker.ready);

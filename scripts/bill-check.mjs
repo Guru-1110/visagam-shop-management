@@ -6,6 +6,11 @@ import { owner, person, runChecks, setup, shop } from "../tests/support/shop-app
 const day = (n) => businessDay(new Date(Date.now() + n * 86400000));
 await setup("material", { material: "Sand", unit: "unit", rate: 100000 });
 await setup("adjust", { material: "Sand", quantity: 900000, reason: "Count" });
+await setup("material", { material: "Cement", unit: "bag", rate: 40000 });
+await setup("material", { material: "Red bricks", unit: "piece", rate: 850 });
+await setup("adjust", { material: "Red bricks", quantity: 9000000, reason: "Count" });
+await setup("vehicle", { vehicle: "JCB 1", kind: "JCB", ownership: "Owned" });
+await setup("customer", { customer: "Digger customer", limit: 0 });
 await setup("vehicle", { vehicle: "Tractor 1", kind: "Tractor", ownership: "Owned" });
 await setup("customer", { customer: "Regular", limit: 1000000, phone: "9000000000" });
 shop.addUser("kumar@example.test", { role: "driver", name: "Kumar" });
@@ -38,6 +43,19 @@ async function counter(name, role = "cashier") {
       await p.fits(name);
       await dialog.getByRole("button", { name }).click();
       await dialog.waitFor({ state: "hidden" });
+    },
+    // The boxes of one item, when a bill has several.
+    item: (n) => {
+      const part = dialog.locator("fieldset").nth(n - 1),
+        box = (label) => part.locator("label").filter({ has: page.locator("span").getByText(label, { exact: true }) }).locator("select, input");
+      return {
+        part,
+        box,
+        fill: async (material, quantity) => {
+          await box("Material").selectOption(material);
+          await box("Quantity").fill(String(quantity));
+        },
+      };
     },
     row: (text) => page.locator("tbody tr").filter({ hasText: text }).first(),
     details: (text) => p.row(text).getByRole("button", { name: /View details/ }).click(),
@@ -196,6 +214,125 @@ const checks = {
     assert.equal(shop.table("loads")[load.id].dispatched, 1000);
     assert.deepEqual(o.errors, []);
   },
+  "three items on one bill: one number, one total, and a part payment is for the whole bill": async () => {
+    const [c, o] = await Promise.all([counter("banu"), counter("chithappa", "owner")]),
+      { page, dialog } = c;
+    await c.newBill("Three items", 2);
+    // One item looks as it always did: no frame, and nothing to remove.
+    assert.equal(await dialog.locator("fieldset legend").count(), 0);
+    await c.press("Paid in full · Cash");
+    await c.press("Add item");
+    await c.press("Add item");
+    await c.press("Add item");
+    await c.item(2).fill("Cement", 5);
+    await c.item(3).fill("Red bricks", 250);
+    await c.fits("Four items");
+    assert.equal(await c.item(2).box("Rate (₹)").inputValue(), "400", "the price comes with the material");
+    await c.item(3).part.getByText("₹2,125").waitFor();
+    await dialog.getByRole("button", { name: "Remove item 4" }).click();
+    await c.press("More details");
+    await c.fill("Delivery charge (₹) · optional", "75");
+    await dialog.locator(".bill-total").getByText("₹6,200").waitFor();
+    assert.equal(await c.box(cash).inputValue(), "6200", "paid in full follows the whole bill");
+    // The whole bill is above the limit of a new customer, so the owner decides.
+    await c.press("Pay later");
+    await c.fill(cash, "1000");
+    await c.fill(phoneBox, "9876500006");
+    await c.send("Send for approval");
+    assert.equal(of("loads", "Three items").length, 0);
+
+    await o.refresh();
+    await o.go("Sales & bills");
+    await o.tab("Owner approval");
+    await o.details("Three items");
+    for (const text of ["Sand · 2 unit", "Cement · 5 bag", "Red bricks · 250 piece"]) await o.dialog.getByText(text).waitFor();
+    await o.dialog.getByRole("button", { name: "Approve ₹5,200 on credit" }).click();
+    await o.dialog.waitFor({ state: "hidden" });
+    const loads = of("loads", "Three items");
+    assert.equal(loads.length, 3);
+    assert.equal(new Set(loads.map((l) => l.bill)).size, 1);
+
+    await o.tab("Bills");
+    assert.equal(await page.locator("tbody tr").filter({ hasText: "Three items" }).count() <= 1, true);
+    const line = o.row("Three items");
+    await line.getByText("3 items").waitFor();
+    await line.getByText("₹6,200").waitFor();
+    // Exactly the price of the first item. The bill and its items stay unpaid.
+    await o.go("Collections");
+    await o.page.locator(".content").getByRole("button", { name: "Record payment", exact: true }).first().click();
+    await o.choose("Customer", "Three items");
+    await o.press("More details");
+    const targets = await o.box("Apply to bill · optional").locator("option").allTextContents();
+    assert.equal(targets.length, 2, targets.join(" | "));
+    assert.match(targets[1], /Sand, Cement, Red bricks.*Balance ₹5,200/);
+    await o.box("Apply to bill · optional").selectOption({ index: 1 });
+    await o.fill("Amount (₹)", "2000");
+    await o.save();
+    await o.go("Sales & bills");
+    await o.row("Three items").getByText("Partial").waitFor();
+    await o.row("Three items").getByText("₹3,200").waitFor();
+    await o.details("Three items");
+    assert.match(await o.dialog.locator(".paper").innerText(), /Sand[^]*Cement[^]*Red bricks[^]*Paid\s+₹3,000\s+Balance due\s+₹3,200/);
+    await o.dialog.getByRole("button", { name: "Close" }).click();
+
+    // One item goes out on its own. Choosing it also chooses the material.
+    await o.go("Dispatch & stock");
+    await o.act("Dispatch load");
+    const bricks = loads.find((l) => l.material === "Red bricks");
+    await o.choose("Load reference", bricks.id);
+    assert.equal(await o.box("Material").inputValue(), "Red bricks");
+    await o.choose("Driver", { label: "Kumar" });
+    await o.fill("Quantity", "100");
+    await o.fill("Reference", "DS-BRICKS");
+    await o.save();
+    assert.equal(shop.table("loads")[bricks.id].dispatched, 100000);
+    await o.page.locator("tbody tr").filter({ hasText: "DS-BRICKS" }).getByText("₹3,200").waitFor();
+
+    await o.go("Sales & bills");
+    await o.tab("Customers");
+    await o.details("Three items");
+    const statement = await o.dialog.locator(".print-bill").innerText();
+    for (const text of ["Sand · 2 unit", "Cement · 5 bag", "Red bricks · 250 piece", "Due ₹3,200"]) assert(statement.includes(text), text + " in " + statement);
+    assert.equal(statement.split(loads[0].bill).length, 2, "the bill is listed once");
+    assert.deepEqual([...c.errors, ...o.errors], []);
+  },
+  "JCB work: pay later waits for the owner, and cash pays it at once": async () => {
+    const [c, o] = await Promise.all([counter("chitra"), counter("periappa2", "owner")]),
+      { dialog } = c;
+    const work = async (p) => {
+      await p.go("Work & wages");
+      await p.act("JCB timesheet");
+      await p.choose("Customer", "Digger customer");
+      await p.fill("Delivery site", "Lake Road");
+      await p.fill("Driver", "Mani");
+      await p.fill("Minutes on site", "120");
+      await p.fill("Rate (₹)", "900");
+      await p.dialog.locator(".bill-total").getByText("₹1,800").waitFor();
+    };
+    await work(c);
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await dialog.getByRole("alert").getByText("Enter the payment or choose Pay later").waitFor();
+    await c.press("Pay later");
+    await dialog.getByText("The owner must approve this bill.").waitFor();
+    assert(!/do not deliver/i.test(await dialog.innerText()), "JCB work is not delivered");
+    await c.fill(phoneBox, "9876500007");
+    await c.send("Send for approval");
+    await o.refresh();
+    await o.go("Sales & bills");
+    await o.tab("Owner approval");
+    await o.details("Digger customer");
+    await o.dialog.getByText("JCB · 2 hour").waitFor();
+    await o.dialog.getByRole("button", { name: "Approve ₹1,800 on credit" }).click();
+    await o.dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(of("loads", "Digger customer").map((l) => [l.due, l.working]), [[180000, 120]]);
+    await work(o);
+    await o.press("Paid in full · Cash");
+    await o.send();
+    await o.page.locator(".saved-panel").getByRole("button", { name: "Print", exact: true }).waitFor();
+    assert.deepEqual(of("loads", "Digger customer").map((l) => l.due).sort(), [0, 180000]);
+    assert.equal(of("jobs", "Digger customer").length, 2);
+    assert.deepEqual([...c.errors, ...o.errors], []);
+  },
   "no signal: the request waits on the phone, then reaches the owner once": async () => {
     const c = await counter("selvi");
     await c.ctx.setOffline(true);
@@ -258,6 +395,10 @@ const checks = {
     await dialog.locator("input[list=list-customer]").fill("Tamil buyer");
     await c.fill("கட்டுமான இடம்", "Lake Road");
     await c.fill("அளவு", "9");
+    await dialog.getByRole("button", { name: "பொருள் சேர்" }).click();
+    await c.fits("Tamil items");
+    assert(!/[A-Za-z]{3}/.test((await dialog.locator(".bill-items").innerText()).replace(/Sand|Cement|Red bricks|unit/g, "")));
+    await dialog.getByRole("button", { name: "பொருளை நீக்கு 2" }).click();
     await dialog.getByRole("button", { name: "சேமி" }).click();
     await dialog.getByRole("alert").getByText("பிறகு செலுத்துவார்").waitFor();
     await dialog.getByRole("button", { name: "பிறகு செலுத்துவார்" }).click();

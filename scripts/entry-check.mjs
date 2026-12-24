@@ -152,15 +152,16 @@ const checks = {
     await refresh();
     await page.locator(".metric").getByText("₹6,000").first().waitFor();
     await o.go("Sales & bills");
-    await page.getByRole("button", { name: "View details L2" }).click();
+    // Two loads billed separately under one number are one row.
+    await page.locator("tbody tr").filter({ hasText: "B1" }).getByText("2 items").waitFor();
+    await page.getByRole("button", { name: "View details L1" }).click();
     await dialog.getByRole("button", { name: "Cancel bill" }).click();
     await o.fits("Cancel bill");
     await o.fill("Reason", "Wrong customer");
     await o.save();
-    await status("L1", "Cancelled");
-    await status("L2", "Cancelled");
+    await status("B1", "Cancelled");
     assert.deepEqual(["L1", "L2", "L3"].map((x) => shop.table("loads")[x].due), [0, 0, 200000]);
-    await page.getByRole("button", { name: "View details L2" }).click();
+    await page.getByRole("button", { name: "View details L1" }).click();
     await dialog.getByText("CANCELLED").waitFor();
     assert.equal(await dialog.getByRole("button", { name: "Cancel bill" }).count(), 0);
     await dialog.getByRole("button", { name: "Close", exact: true }).click();

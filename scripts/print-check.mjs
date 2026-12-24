@@ -36,13 +36,13 @@ const post = async (type, p) => {
   return r;
 };
 const paid = (amount) => ({ paid: amount, book: "PR", serial: ++serial });
-// One bill number for five items, partly paid.
+// One bill with five items, partly paid.
 async function fiveItems(lang, bill, customer = buyer[lang]) {
-  for (const [i, [material, unit, rate, quantity]] of items.entries())
-    await post("sale", {
-      bill, load: bill + "-" + i, customer, site: site[lang], material, unit, rate, quantity,
-      dueDate: day(7), payLater: true, ...(i === 0 && { delivery: 150000, tax: 247500, ...paid(2500000) }),
-    });
+  await post("sale", {
+    bill, customer, site: site[lang], dueDate: day(7), payLater: true,
+    items: items.map(([material, unit, rate, quantity], i) => ({ load: bill + "-" + i, material, unit, rate, quantity })),
+    delivery: 150000, tax: 247500, ...paid(2500000),
+  });
 }
 const tag = (size) => size.replace(" ", "").toLowerCase();
 for (const lang of ["en", "ta"])
@@ -167,6 +167,8 @@ const allSizes = (lang) => async () => {
     ])
       assert(flat.includes(part), `${bill}: ${part} is missing in ${flat}`);
     assert.match(flat, /\d{1,2}:\d{2}/, "time");
+    const places = items.map((x) => flat.indexOf(x[0]));
+    assert.deepEqual(places, [...places].sort((a, b) => a - b), "items in the order they were typed");
     assert(!flat.includes(word.duplicate), "the first print is not a duplicate");
     if (widths[size] < 100) assert(height < 330, `${bill}: ${height} mm`);
     await p.close();
@@ -284,4 +286,86 @@ const checks = {
     assert.deepEqual(p.errors, []);
   },
 };
+// With no signal the customer gets a slip that cannot be taken for the bill.
+const slips = (lang) => async () => {
+  const ta = lang === "ta",
+    t = (en, tm) => (ta ? tm : en),
+    p = await printer("slip-" + lang, "cashier", ta),
+    { page, dialog } = p,
+    book = "S" + lang.toUpperCase(),
+    panel = page.locator(".saved-panel");
+  await setup("book", { book, collector: p.who.uid, forDevice: p.who.device, start: 1, end: 50 });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForFunction(
+    async (book) => {
+      const db = await new Promise((ok) => (indexedDB.open("visagam-fresh-v1").onsuccess = (e) => ok(e.target.result)));
+      const all = await new Promise((ok) => (db.transaction("workspaces").objectStore("workspaces").getAll().onsuccess = (e) => ok(e.target.result)));
+      db.close();
+      return all.some((x) => x.data?.books[book]);
+    },
+    book, { polling: 100 },
+  );
+  await p.ctx.setOffline(true);
+  const item = (n, label) =>
+    dialog.locator("fieldset").nth(n).locator("label").filter({ has: page.locator("span").getByText(label, { exact: true }) }).locator("select, input");
+  await page.getByRole("button", { name: t("New bill", "புதிய பில்") }).first().click();
+  await dialog.locator("input[list=list-customer]").fill(buyer[lang]);
+  await p.fill(t("Delivery site", "கட்டுமான இடம்"), site[lang]);
+  for (let i = 1; i < 5; i++) await dialog.getByRole("button", { name: t("Add item", "பொருள் சேர்") }).click();
+  for (const [i, [material, , , quantity]] of items.entries()) {
+    await item(i, t("Material", "பொருள்")).selectOption(material);
+    await item(i, t("Quantity", "அளவு")).fill(String(quantity / 1000));
+  }
+  await dialog.getByRole("button", { name: t("Pay later", "பிறகு செலுத்துவார்") }).click();
+  const optional = t(" · optional", " · விருப்பம்");
+  await p.fill(t("Cash received now (₹)", "இப்போது பெற்ற பணம் (₹)") + optional, "5000");
+  await p.fill(t("UPI or Bank received (₹)", "யூபிஐ / வங்கி மூலம் பெற்றது (₹)") + optional, "12345.5");
+  await p.fill(t("UPI or bank reference", "யூபிஐ / வங்கி எண்"), "OFFLINE-" + lang);
+  await dialog.locator(".modal-foot .primary").click();
+  await dialog.waitFor({ state: "hidden" });
+  const button = panel.getByRole("button", { name: t("Print provisional slip", "தற்காலிக சீட்டை அச்சிடு") });
+  await button.click();
+  await dialog.locator(".paper").waitFor();
+  const first = await p.printed(1);
+  assert.match(first.size, /paper-80/);
+  await p.close();
+  // The slip can be printed later too, from the list of entries waiting on this phone.
+  await page.locator(".notice").getByRole("button", { name: t("Review", "ஆய்வு"), exact: true }).click();
+  await page.locator("tbody tr").first().locator(".row-detail").click();
+  await dialog.getByRole("button", { name: t("Print provisional slip", "தற்காலிக சீட்டை அச்சிடு") }).click();
+  await dialog.locator(".paper").waitFor();
+  let code;
+  for (const size of sizes) {
+    const { text, height } = await p.pdf(`slip-${tag(size)}-${lang}`, size),
+      flat = text.replace(/\s+/g, " ");
+    for (const part of [
+      t("Not a final bill", "இது இறுதி பில் அல்ல"), t("Provisional slip", "தற்காலிக சீட்டு"),
+      t("Payment not verified. Do not deliver yet", "பணம் சரிபார்க்கப்படவில்லை. இன்னும் விநியோகிக்க வேண்டாம்"),
+      buyer[lang], site[lang], ...items.map((x) => x[0]), "₹2,40,625", "₹5,000", "₹2,35,625", "₹12,345.50",
+    ])
+      assert(flat.includes(part), `slip ${size}: ${part} is missing in ${flat}`);
+    assert(!/VB-|DUPLICATE|நகல்/.test(flat), "no bill number, and not a copy of a bill");
+    code ??= await dialog.locator(".paper-facts .strong dd").first().textContent();
+    assert.match(code, /^[0-9A-F]{6}$/);
+    assert(flat.includes(code));
+    if (widths[size] < 100) assert(height < 330, `slip ${size}: ${height} mm`);
+  }
+  await p.close();
+  await p.ctx.setOffline(false);
+  // The signal is back: the bill has its number and shows the same code.
+  await panel.getByRole("button", { name: t("Print", "அச்சிடு"), exact: true }).click();
+  await dialog.locator(".paper h2").getByText(/VB-\d{6}/).waitFor();
+  assert(await dialog.locator(".paper").getByText(code, { exact: true }).isVisible(), "the bill shows the slip code");
+  await p.printed(sizes.length + 2);
+  await p.close();
+  await p.menu(1);
+  await p.open(code);
+  await p.pdf(`slip-final-bill-80mm-${lang}`, "80 mm");
+  const saved = Object.values(shop.table("loads")).filter((l) => l.slip === code);
+  assert.equal(saved.length, 5);
+  assert.equal(saved[0].printed > 0, true);
+  assert.deepEqual(p.errors, []);
+};
+checks["provisional slip with no signal, and the same code on the final bill, in English"] = slips("en");
+checks["provisional slip with no signal, and the same code on the final bill, in Tamil"] = slips("ta");
 await runChecks(checks);
