@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as ledger from "../functions/ledger.js";
 import { say } from "../src/messages.js";
+import { billStatus, billsOf } from "../src/bills.js";
 const { collectedOn, emptyData, memoryStore, post, salesOn, viewFor } = ledger;
 
 const start = Date.parse("2026-12-07T05:30:00Z"),
@@ -446,6 +447,261 @@ test("a waiting bill with unverified UPI money: approval covers only the unpaid 
   assert.equal((await s.send(b.load)).status, "posted");
 });
 
+// Several items on one bill.
+const three = (n, more = {}) => ({
+  material: undefined, unit: undefined, quantity: undefined, rate: undefined, load: undefined,
+  items: [
+    { load: n + "-1", material: "Sand", unit: "unit", quantity: 2000, rate: 100000 },
+    { load: n + "-2", material: "Cement", unit: "bag", quantity: 5000, rate: 40000 },
+    { load: n + "-3", material: "Bricks", unit: "piece", quantity: 250000, rate: 850 },
+  ],
+  ...more,
+});
+// Sand ₹2,000 + cement ₹2,000 + bricks ₹2,125.
+const threeTotal = 612500;
+async function yard() {
+  const s = await shop();
+  await s.run("material", { material: "Cement", unit: "bag", rate: 40000 });
+  await s.run("material", { material: "Bricks", unit: "piece", rate: 850 });
+  await s.run("adjust", { material: "Cement", quantity: 900000, reason: "Count" });
+  await s.run("adjust", { material: "Bricks", quantity: 9000000, reason: "Count" });
+  const lines = (n) => [1, 2, 3].map((i) => s.data.loads[n + "-" + i]);
+  return Object.assign(s, {
+    lines,
+    three: (n, p, actor, opts) => s.bill(0, three(n, p), actor, opts),
+    status: (n) => lines(n).map((l) => billStatus(s.data, l)),
+    item: (load, material, opts) =>
+      s.run("trip", { ref: "T" + load + (opts?.n || ""), route: "Godown → customer", vehicle: "Tractor", driver: "driver", material, quantity: 1000, load }, s.who.cashier),
+  });
+}
+test("several items are one entry with one bill number, and delivery and tax count once", async () => {
+  const s = await yard();
+  const r = await s.three("A", { delivery: 50000, tax: 10000, paid: threeTotal + 60000 });
+  assert.equal(r.status, "posted");
+  const [a, b, c] = s.lines("A");
+  assert.deepEqual([a, b, c].map((l) => l.bill), ["VB-000001", "VB-000001", "VB-000001"]);
+  assert.deepEqual([a, b, c].map((l) => [l.material, l.quantity, l.unit, l.rate, l.amount]), [
+    ["Sand", 2000, "unit", 100000, 200000],
+    ["Cement", 5000, "bag", 40000, 200000],
+    ["Bricks", 250000, "piece", 850, 212500],
+  ]);
+  assert.deepEqual([a, b, c].map((l) => [l.total, l.due, l.part]), [
+    [threeTotal + 60000, 0, undefined], [0, 0, "A-1"], [0, 0, "A-1"],
+  ]);
+  assert.deepEqual([a.customer, b.site, c.dueDate], [b.customer, c.site, a.dueDate]);
+  assert.deepEqual([salesOn(s.data, dayOf(1)), s.drawer], [threeTotal + 60000, threeTotal + 60000]);
+  const [bill] = billsOf(s.data);
+  assert.deepEqual([bill.id, bill.total, bill.lines.length], ["A-1", threeTotal + 60000, 3]);
+  // The next bill gets the next number.
+  assert.equal((await s.bill(1, { paid: 100000 })).status, "posted");
+  assert.equal(billsOf(s.data).length, 2);
+});
+test("one wrong item saves nothing", async () => {
+  const s = await yard();
+  await s.bill(1, { paid: 100000, load: "used" });
+  const change = (i, x) => {
+    const p = three("B", { paid: threeTotal });
+    p.items[i] = { ...p.items[i], ...x };
+    return p;
+  };
+  const wrong = {
+    "unknown material": change(2, { material: "Marble" }),
+    "another unit": change(1, { unit: "unit" }),
+    "a rate the owner did not set": change(2, { rate: 1 }),
+    "no quantity": change(1, { quantity: 0 }),
+    "a load used on another bill": change(2, { load: "used" }),
+    "the same load twice": change(2, { load: "B-1" }),
+    "no items": three("B", { items: [] }),
+    "too many items": three("B", { items: Array.from({ length: 21 }, (_, i) => ({ ...three("B").items[0], load: "B" + i })) }),
+    "paid too much": three("B", { paid: threeTotal + 1 }),
+  };
+  for (const [why, p] of Object.entries(wrong)) {
+    const copy = structuredClone(s.data),
+      { cashier } = s.who,
+      { days, devices, ...before } = structuredClone(copy);
+    await assert.rejects(
+      post(
+        memoryStore(copy),
+        {
+          id: "wrong", format: 4, type: "sale", uid: "cashier", device: cashier.device, shop: "visagam", day: dayOf(1),
+          p: { customer: "Someone new", newCustomer: true, site: "Site", dueDate: week, book: "C", serial: 90, ...p },
+        },
+        cashier, start + 1e6,
+      ),
+      undefined, why,
+    );
+    const { days: _, devices: __, ...after } = copy;
+    assert.deepEqual(after, before, why);
+  }
+});
+test("a part payment lowers the whole bill and never marks the bill or an item as paid", async () => {
+  const s = await yard();
+  await s.run("customer", { customer: "Regular", limit: 5000000, phone: "9000000000" });
+  await s.three("C", { customer: "Regular", payLater: true });
+  const other = await s.bill(1, { customer: "Regular", payLater: true, dueDate: "2026-12-10" });
+  assert.deepEqual(s.status("C"), ["Due", "Due", "Due"]);
+  const left = () => billsOf(s.data).find((b) => b.id === "C-1").due;
+  // Exactly the price of the first item, then of the second one, chosen by any item of the bill.
+  await s.cash(200000, { target: "C-1" });
+  assert.deepEqual([left(), ...s.status("C")], [threeTotal - 200000, "Partial", "Partial", "Partial"]);
+  await s.cash(200000, { target: "C-2" });
+  assert.deepEqual([left(), ...s.status("C")], [threeTotal - 400000, "Partial", "Partial", "Partial"]);
+  // One paisa short is still not paid.
+  await s.cash(212499, { target: "C-3" });
+  assert.deepEqual([left(), ...s.status("C")], [1, "Partial", "Partial", "Partial"]);
+  assert.equal(s.due(other.load), 100000, "money for this bill does not go to another bill");
+  // The driver of the third item sees what is left on the whole bill.
+  await s.item("C-3", "Bricks");
+  const seen = await viewFor(memoryStore(s.data), s.who.driver);
+  assert.deepEqual(billsOf(seen).map((b) => [b.bill, b.total, b.due]), [["VB-000001", threeTotal, 1]]);
+  await s.cash(1, { target: "C-1" });
+  assert.deepEqual([left(), ...s.status("C")], [0, "Paid", "Paid", "Paid"]);
+  // A write-off on any item is on the whole bill too.
+  await s.three("D", { customer: "Regular", payLater: true });
+  await s.run("writeoff", { ref: "D-3", amount: 12500, reason: "Rounding" });
+  assert.deepEqual([s.due("D-1"), ...s.status("D")], [600000, "Partial", "Partial", "Partial"]);
+});
+test("the credit limit and the owner's approval use the total of the whole bill", async () => {
+  const s = await yard();
+  // Each item is within the ₹5,000 limit, the bill is not.
+  const w = await s.three("E", { customer: "Regular", payLater: true, paid: 100000 });
+  assert.equal(w.status, "waiting");
+  assert.deepEqual(s.lines("E"), [undefined, undefined, undefined]);
+  assert.deepEqual([s.data.approvals[w.id].unpaid, s.data.approvals[w.id].details.items.length], [threeTotal - 100000, 3]);
+  // Its loads are taken, so another bill cannot use them while it waits.
+  await assert.rejects(s.bill(1, { load: "E-3", paid: 100000 }), /already billed/);
+  await s.run("approveBill", { ref: w.id, amount: threeTotal - 100000 });
+  assert.deepEqual(s.lines("E").map((l) => [l.bill, l.due]), [["VB-000001", threeTotal - 100000], ["VB-000001", 0], ["VB-000001", 0]]);
+  assert.equal(s.data.loads["E-1"].approval.amount, threeTotal - 100000);
+  // Paying enough of it brings the rest under the limit.
+  await s.cash(threeTotal - 100000, { target: "E-1" });
+  assert.equal((await s.three("F", { customer: "Regular", payLater: true, paid: 112500 })).status, "posted");
+  const owner = await s.three("G", { payLater: true, approve: true, phone: "9876500001" }, s.who.owner);
+  assert.equal(owner.status, "posted");
+  const refused = await s.three("H", { customer: "Other", payLater: true, phone: "9876500002" });
+  await s.run("refuseBill", { ref: refused.id });
+  assert.deepEqual(s.lines("H"), [undefined, undefined, undefined]);
+});
+test("each item is dispatched separately, and unverified money holds every item", async () => {
+  const s = await yard();
+  const b = await s.three("J", { paid: 400000, digital: 212500 });
+  for (const [load, material] of [["J-1", "Sand"], ["J-2", "Cement"], ["J-3", "Bricks"]])
+    await assert.rejects(s.item(load, material), /not verified/i, load);
+  await s.run("verify", { ref: b.id + "-bank", bankRef: "UTR-1" });
+  await assert.rejects(s.item("J-2", "Sand"), /material differs/);
+  await s.item("J-2", "Cement");
+  assert.deepEqual(s.lines("J").map((l) => l.dispatched || 0), [0, 1000, 0]);
+  await s.item("J-3", "Bricks");
+  assert.deepEqual(s.lines("J").map((l) => l.dispatched || 0), [0, 1000, 1000]);
+  // The owner can also allow the whole bill from any of its items.
+  await s.three("K", { customer: "Second", digital: threeTotal });
+  await s.run("allowDelivery", { ref: "K-2", dueDate: week, phone: "9876500003" });
+  for (const [load, material] of [["K-1", "Sand"], ["K-3", "Bricks"]]) await s.item(load, material);
+});
+test("cancelling a bill cancels all its items, after sent stock is back", async () => {
+  const s = await yard();
+  await s.three("M", { paid: 300000, payLater: true, approve: true, phone: "9876500001", delivery: 5000 }, s.who.owner);
+  await s.item("M-2", "Cement");
+  await assert.rejects(s.run("cancelBill", { ref: "M-1", reason: "Wrong" }), /returned stock/);
+  await s.run("returnStock", { material: "Cement", quantity: 1000, load: "M-2", reason: "Back" });
+  await s.run("cancelBill", { ref: "M-3", reason: "Wrong" });
+  assert.deepEqual(s.status("M"), ["Cancelled", "Cancelled", "Cancelled"]);
+  assert.deepEqual([salesOn(s.data, dayOf(1)), s.due("M-1"), s.drawer], [0, 0, 300000]);
+  const [money] = Object.values(s.data.receipts);
+  assert.deepEqual([money.available, money.target], [300000, ""]);
+  await assert.rejects(s.item("M-1", "Sand"), /cancelled/);
+});
+test("a one-item bill is saved exactly as before, from this app and from older ones", async () => {
+  const s = await yard();
+  const p = { customer: "Regular", site: "Site", material: "Sand", unit: "unit", quantity: 1000, rate: 100000, dueDate: week, payLater: true };
+  const saved = [];
+  for (const [i, format] of [undefined, 2, 3, 4].entries()) {
+    await s.run("sale", { ...p, load: "S" + i, ...(!(format >= 3) && { payLater: undefined }) }, s.who.cashier, { event: { format } });
+    const { id, bill, at, ...row } = s.data.loads["S" + i];
+    saved.push(row);
+  }
+  for (const row of saved) assert.deepEqual(row, saved[0]);
+  assert.deepEqual(Object.keys(saved[0]).filter((k) => ["items", "part", "amount", "slip"].includes(k)), []);
+});
+
+// The slip a customer gets when there is no signal.
+test("a bill made with no signal keeps its slip code, also when the owner approves it later", async () => {
+  const s = await yard();
+  const offline = { event: { offline: true, created: start } };
+  const a = await s.three("N", { paid: threeTotal }, s.who.cashier, offline);
+  const code = ledger.slipCode(a.id);
+  assert.deepEqual(s.lines("N").map((l) => l.slip), [code, code, code]);
+  const w = await s.three("P", { payLater: true, phone: "9876500001" }, s.who.cashier, offline);
+  assert.equal(w.status, "waiting");
+  await s.run("approveBill", { ref: w.id });
+  assert.equal(s.data.loads["P-1"].slip, ledger.slipCode(w.id));
+  // A weak signal can print a slip too, because the bill reaches the shop late.
+  const late = await s.bill(1, { paid: 100000 }, s.who.cashier, { event: { created: start } });
+  assert.equal(s.data.loads[late.load].slip, ledger.slipCode(late.id));
+  const quick = await s.bill(1, { paid: 100000 });
+  assert.equal("slip" in s.data.loads[quick.load], false);
+  assert.match(ledger.slipCode(crypto.randomUUID()), /^[0-9A-F]{6}$/);
+});
+
+// JCB work.
+async function digger() {
+  const s = await shop();
+  await s.run("vehicle", { vehicle: "JCB 1", kind: "JCB", ownership: "Owned" });
+  await s.run("customer", { customer: "No phone", limit: 0 });
+  let n = 0;
+  // Two hours at ₹900 and ₹100 travel: ₹1,900.
+  const jcb = (p = {}, actor = s.who.cashier, opts) => {
+    const load = p.load || "W" + ++n;
+    return s.run("jcb", {
+      vehicle: "JCB 1", customer: "Regular", site: "Site", dueDate: week, minutes: 130, breaks: 10,
+      travelMinutes: 0, distance: 0, rate: 90000, method: "Flat", travelRate: 10000, book: actor.role[0].toUpperCase(), load, ...p,
+    }, actor, { ...opts, event: { format: 4, ...opts?.event } }).then((r) => ({ ...r, load }));
+  };
+  return Object.assign(s, { jcb });
+}
+test("JCB work above the limit waits for the owner, and becomes a bill when approved", async () => {
+  const s = await digger();
+  await s.run("customer", { customer: "Regular", limit: 100000, phone: "9000000000" });
+  await assert.rejects(s.jcb(), /Pay later/);
+  const w = await s.jcb({ payLater: true, paid: 40000, serial: 1 });
+  assert.equal(w.status, "waiting");
+  assert.deepEqual([Object.keys(s.data.jobs).length, Object.keys(s.data.loads).length, s.drawer], [0, 0, 40000]);
+  s.goTo(2);
+  await s.run("approveBill", { ref: w.id, amount: 150000 });
+  const l = s.data.loads[w.load],
+    [job] = Object.values(s.data.jobs);
+  assert.deepEqual([l.bill, l.total, l.due, l.working, l.travelFee, l.day], ["VB-000001", 190000, 150000, 120, 10000, dayOf(2)]);
+  assert.deepEqual([job.bill, job.amount, job.vehicle, job.day], [l.bill, 190000, "JCB 1", dayOf(1)]);
+  const refused = await s.jcb({ payLater: true });
+  await s.run("refuseBill", { ref: refused.id });
+  assert.equal(Object.keys(s.data.jobs).length, 1);
+  await s.run("cancelBill", { ref: w.load, reason: "Wrong" });
+  assert.ok(Object.values(s.data.jobs)[0].cancelled);
+});
+test("JCB work can be paid by cash and UPI, and needs a phone number for credit", async () => {
+  const s = await digger();
+  const b = await s.jcb({ paid: 100000, serial: 1, digital: 90000, digitalSerial: 2, digitalMode: "UPI", bankRef: "J1", customer: "No phone" });
+  assert.equal(b.status, "posted");
+  assert.deepEqual([s.due(b.load), s.drawer, billStatus(s.data, s.data.loads[b.load])], [90000, 100000, "Partial"]);
+  await s.run("verify", { ref: b.id + "-bank", bankRef: "J1" });
+  assert.equal(s.due(b.load), 0);
+  await assert.rejects(s.jcb({ customer: "No phone", payLater: true }), /phone number/);
+  assert.equal((await s.jcb({ customer: "No phone", payLater: true, approve: true, phone: "9876500001" }, s.who.owner)).status, "posted");
+  assert.equal((await s.jcb({ payLater: true })).status, "posted", "within the limit");
+  // A typed number must be new, also when the owner approves later.
+  await assert.rejects(s.jcb({ payLater: true, bill: "VB-000003" }), /already used/);
+  await assert.rejects(s.jcb({ payLater: true }, s.who.cashier, { event: { offline: true } }), /connection/);
+});
+test("JCB entries from the older app still post with a bill, or are refused as before", async () => {
+  const s = await digger();
+  const older = { load: undefined, book: undefined };
+  const ok = await s.jcb(older, s.who.cashier, { event: { format: 3 } });
+  assert.equal(ok.status, "posted");
+  const [l] = Object.values(s.data.loads);
+  assert.deepEqual([l.bill, l.due], ["VB-000001", 190000]);
+  await assert.rejects(s.jcb({ ...older, customer: "No phone" }, s.who.cashier, { event: { format: 3 } }), /credit/i);
+});
+
 // Printing.
 test("printing is recorded, so a second print is a duplicate, and it moves nothing else", async () => {
   const s = await shop();
@@ -544,6 +800,8 @@ test("every new message has Tamil", () => {
     "The unpaid amount has changed. Check the bill again", "This bill has no unverified payment",
     "This money is not kept apart", "Days to pay must be 0 to 365", "Close the earlier day first",
     "This action requires a connection", "This is not a bill yet. Wait for the owner’s approval",
+    "Add 1 to 20 items", "Load reference already billed", "Bill reference already used",
+    "Use the owner-approved material rate", "Use the registered stock unit",
   ])
     assert.match(say(message, true), /[\u0B80-\u0BFF]/, message);
 });

@@ -95,6 +95,30 @@ export function memoryStore(data) {
     all: async (t) => Object.values(data[t]),
   };
 }
+export const maxItems = 20;
+// The items of a new bill. A bill with one item has them on the entry itself.
+export const billItems = (p) => p.items || [p];
+export const itemAmount = (x) => Math.round((x.rate * x.quantity) / 1000);
+export const saleTotal = (p) =>
+  billItems(p).reduce((n, x) => n + itemAmount(x), 0) + (p.delivery || 0) + (p.tax || 0);
+// What JCB work costs. The form uses it too, to show the total before saving.
+export function jcbWork(p) {
+  const working = num(p.minutes) - num(p.breaks || 0),
+    method = option(p.method, ["Free", "Flat", "Per km", "Per hour"]),
+    times = { Flat: 1, "Per km": num(p.distance || 0), "Per hour": num(p.travelMinutes || 0) / 60 };
+  const travelFee = method === "Free" ? 0 : Math.round(money(p.travelRate) * times[method]);
+  return {
+    working,
+    travelFee,
+    total: money(Math.max(0, Math.round((working * money(p.rate)) / 60)) + travelFee),
+  };
+}
+// The machine's work record. It is saved when the work becomes a bill.
+const jobOf = ({ phone, ...p }, id, day, { working, travelFee, total }) => ({
+  ...p, id, day, working, travelFee, amount: total,
+});
+// A short code on the slip a customer gets before the bill has a number. The bill shows it too.
+export const slipCode = (id) => id.replace(/[^0-9a-z]/gi, "").slice(0, 6).toUpperCase();
 // The first is used until the owner chooses another.
 export const printSizes = ["80 mm", "58 mm", "A4", "A5"];
 // A cashier sees only what they typed. The day's cash would tell them what the count should be.
@@ -180,8 +204,10 @@ export async function viewFor(db, { role, uid, device }) {
     for (const trip of Object.values(data.trips)) {
       if (!trip.load) continue;
       const load = await db.get("loads", trip.load);
-      if (load) {
-        data.loads[load.id] = Object.fromEntries(
+      // What the customer still owes is on the first item of the bill.
+      for (const row of new Set([load, await headOf(db, load)])) {
+        if (!row) continue;
+        data.loads[row.id] = Object.fromEntries(
           [
             "id",
             "customer",
@@ -193,9 +219,10 @@ export async function viewFor(db, { role, uid, device }) {
             "due",
             "total",
             "day",
-          ].map((k) => [k, load[k]]),
+            ...(row.part ? ["part", "line"] : []),
+          ].map((k) => [k, row[k]]),
         );
-        const c = await db.get("customers", load.customer);
+        const c = await db.get("customers", row.customer);
         if (c) data.customers[c.id] = { id: c.id, name: c.name };
       }
     }
@@ -360,15 +387,18 @@ export const creditAllowed = (credit, amount) =>
   credit.free >= amount && !credit.overdue && !credit.approved;
 // Bank money on a bill counts as unpaid until it is verified. "clear": deliver.
 // "warn": deliver, because the customer's limit covers it. "hold": do not deliver.
-export function deliveryState(load, { customer, loads, receipt, reservations }, day) {
-  if (!load.awaiting || load.cancelled || load.release) return "clear";
+export function deliveryState(item, { customer, loads, receipt, reservations }, day) {
+  // Unverified money on a bill holds all its items. JCB work is not delivered.
+  const load = loads.find((l) => l.id === item.part) || item;
+  if (!load.awaiting || load.cancelled || load.release || load.working) return "clear";
   if (receipt?.verified && !receipt.reversed) return "clear";
   const risk = Math.max(0, load.due - (load.granted || 0));
   if (!risk) return "clear";
   const rest = loads.map((l) => (l.id === load.id ? { ...l, due: l.due - risk } : l));
   return creditAllowed(creditFor(customer, rest, reservations, day), risk) ? "warn" : "hold";
 }
-async function deliveryOf(db, load, day) {
+async function deliveryOf(db, item, day) {
+  const load = await headOf(db, item);
   const where = (t) => db.where(t, "customer", load.customer);
   return deliveryState(
     load,
@@ -443,12 +473,24 @@ export const waitingAmount = (w, receipts) => {
   );
 };
 // Turns the details of a bill into a posted sale, with its bill number.
+// The money of the whole bill is on its first item. The other items point to it, so they can
+// be dispatched one by one, but a part payment can never make one of them look paid.
 async function postBill(db, bill, details, day, at) {
-  const claim = key("bill", bill),
-    { load, ...rest } = details;
-  db.set("refs", claim, { customer: rest.customer, day });
-  db.set("loads", load, { ...rest, bill, due: rest.total, day, at });
+  const { load, items = [], job, ...rest } = details,
+    first = load || bill,
+    { customer, site, dueDate, invoiceDoc, slip } = rest;
+  db.set("refs", key("bill", bill), { customer, day, ...(job && { exclusive: true }) });
+  db.set("loads", first, { ...rest, bill, due: rest.total, day, at });
+  for (const [line, { load: id, ...item }] of items.entries())
+    if (line)
+      db.set("loads", id, {
+        ...item, customer, site, dueDate, invoiceDoc, ...(slip && { slip }),
+        bill, day, at, part: first, line, total: 0, due: 0,
+      });
+  if (job) db.set("jobs", job.id, { ...job, bill });
 }
+// The item that carries the money, for any item of the bill.
+const headOf = async (db, load) => (load?.part ? await need(db, "loads", load.part) : load);
 const billTaken = (claim, customer, day) =>
   claim &&
   (claim.customer !== customer || claim.exclusive || (claim.day && claim.day !== day));
@@ -840,8 +882,13 @@ export async function post(db, e, actor, now = Date.now()) {
       db.set(t, r.id, { ...r, remaining: 0, released: true });
       break;
     }
-    case "sale": {
+    case "sale":
+    case "jcb": {
       // Everything is checked first and saved after, so a refused bill changes nothing.
+      // The JCB form of older apps does not ask for a payment.
+      const jcb = type === "jcb",
+        asksPayment = e.format >= (jcb ? 4 : 3);
+      assert(!jcb || !e.offline, "This action requires a connection");
       const customerId = name(p.customer);
       const saved =
         (await db.get("customers", customerId)) ||
@@ -855,35 +902,73 @@ export async function post(db, e, actor, now = Date.now()) {
         sms: false,
         collector: "",
       };
-      const load = name(p.load);
-      assert(
-        !(await db.get("loads", load)) && !(await db.get("refs", key("load", load))),
-        "Load reference already billed",
-      );
       const typed = p.bill ? name(p.bill) : "",
         claim = typed && (await db.get("refs", key("bill", typed)));
       if (claim?.cancelled)
         return refuse("This bill was cancelled. Use a new bill number");
       assert(
+        !jcb || !typed || (!claim && !(await db.where("loads", "bill", typed)).length),
+        "Bill reference already used",
+      );
+      assert(
         !billTaken(claim, c.id, day),
         "Bill already belongs to another customer",
       );
-      const q = qty(p.quantity),
-        rate = money(p.rate),
-        delivery = money(p.delivery || 0),
-        tax = money(p.tax || 0);
-      const total = positive(Math.round((q * rate) / 1000) + delivery + tax);
       assert(
         !policy.requireInvoice || note(p.invoiceDoc),
         "Invoice registration document required",
       );
-      const material = await need(db, "stock", p.material);
-      assert(material.unit === p.unit, "Use the registered stock unit");
-      if (actor.role === "cashier")
+      const lines = [];
+      let work;
+      if (jcb) {
+        assert((await need(db, "vehicles", p.vehicle)).kind === "JCB", "Select a JCB");
+        work = jcbWork(p);
+        assert(work.working > 0, "Working time must exceed breaks");
+        lines.push({
+          // Older apps send no load reference. The bill number is used instead.
+          load: p.load ? name(p.load) : "",
+          material: "JCB",
+          unit: "hour",
+          quantity: Math.round((work.working * 1000) / 60),
+          rate: p.rate,
+        });
+      } else {
+        const items = billItems(p);
         assert(
-          material.rate != null && material.rate === rate,
-          "Use the owner-approved material rate",
+          Array.isArray(items) && items.length > 0 && items.length <= maxItems,
+          "Add 1 to 20 items",
         );
+        for (const x of items) {
+          const material = await need(db, "stock", x.material);
+          assert(material.unit === x.unit, "Use the registered stock unit");
+          const line = {
+            load: name(x.load),
+            material: material.id,
+            unit: x.unit,
+            quantity: qty(x.quantity),
+            rate: money(x.rate),
+          };
+          if (actor.role === "cashier")
+            assert(
+              material.rate != null && material.rate === line.rate,
+              "Use the owner-approved material rate",
+            );
+          lines.push(line);
+        }
+      }
+      const loads = lines.map((x) => x.load).filter(Boolean);
+      for (const [i, load] of loads.entries())
+        assert(
+          loads.indexOf(load) === i &&
+            !(await db.get("loads", load)) &&
+            !(await db.get("refs", key("load", load))),
+          "Load reference already billed",
+        );
+      // The first item carries the money of the whole bill.
+      const load = lines[0].load;
+      const delivery = jcb ? 0 : money(p.delivery || 0),
+        tax = jcb ? 0 : money(p.tax || 0),
+        total = positive(jcb ? work.total : saleTotal(p));
       const paid = money(p.paid || 0),
         digital = money(p.digital || 0);
       assert(paid + digital <= total, "Payment exceeds bill");
@@ -902,7 +987,7 @@ export async function post(db, e, actor, now = Date.now()) {
         phone = phoneNumber(p.phone),
         dueDate = date(p.dueDate);
       let approval, reservation;
-      if (credit && e.format >= 3 && !c.phone && !phone)
+      if (credit && asksPayment && !c.phone && !phone)
         return refuse("A phone number is needed to buy on credit");
       if (credit && p.reserve) {
         reservation = await need(db, "reservations", p.reserve);
@@ -915,7 +1000,7 @@ export async function post(db, e, actor, now = Date.now()) {
         );
       } else if (credit) {
         assert(!e.offline || p.payLater, "Offline credit requires a reservation");
-        assert(!(e.format >= 3) || p.payLater, "Enter the payment or choose Pay later");
+        assert(!asksPayment || p.payLater, "Enter the payment or choose Pay later");
         if (!creditAllowed(await customerAvailable(db, c, day), credit)) {
           assert(p.payLater, "Credit requires owner approval");
           if (actor.role === "owner" && p.approve === true)
@@ -924,24 +1009,27 @@ export async function post(db, e, actor, now = Date.now()) {
         }
       }
       const details = {
-        load,
+        ...lines[0],
         customer: c.id,
         site: name(p.site),
-        material: name(p.material),
-        unit: name(p.unit),
-        quantity: q,
-        rate,
-        delivery,
-        tax,
+        ...(jcb
+          ? { working: work.working, travelFee: work.travelFee, job: jobOf(p, id, day, work) }
+          : { delivery, tax }),
         total,
         dueDate,
         invoiceDoc: note(p.invoiceDoc),
+        ...(lines.length > 1 && {
+          amount: itemAmount(lines[0]),
+          items: lines.map((x) => ({ ...x, amount: itemAmount(x) })),
+        }),
+        // The customer may have a slip that was printed before the bill had a number.
+        ...((e.offline || Math.abs(now - e.created) > 5000) && { slip: slipCode(id) }),
       };
       const bankReceipt = id + "-bank";
       if (!saved || (phone && !c.phone))
         db.set("customers", c.id, { ...c, phone: c.phone || phone });
       if (status === "waiting") {
-        db.set("refs", key("load", load), { event: id });
+        for (const x of loads) db.set("refs", key("load", x), { event: id });
         db.set("approvals", id, {
           status,
           customer: c.id,
@@ -1454,63 +1542,6 @@ export async function post(db, e, actor, now = Date.now()) {
       });
       break;
     }
-    case "jcb": {
-      const c = await account(db, p.customer),
-        v = await need(db, "vehicles", p.vehicle);
-      assert(
-        !policy.requireInvoice || note(p.invoiceDoc),
-        "Invoice registration document required",
-      );
-      assert(v.kind === "JCB", "Select a JCB");
-      const working = num(p.minutes) - num(p.breaks || 0);
-      assert(working > 0, "Working time must exceed breaks");
-      const travel = num(p.travelMinutes || 0),
-        km = num(p.distance || 0);
-      const method = option(p.method, ["Free", "Flat", "Per km", "Per hour"]);
-      const travelFee =
-        method === "Free"
-          ? 0
-          : Math.round(
-              money(p.travelRate) *
-                (method === "Flat"
-                  ? 1
-                  : method === "Per km"
-                    ? km
-                    : travel / 60),
-            );
-      const amount = money(
-        Math.round((working * money(p.rate)) / 60) + travelFee,
-      );
-      const bill = await billNumber(db, p.bill);
-      assert(!(await db.get("refs", key("bill", bill))) &&
-        !(await db.where("loads", "bill", bill)).length, "Bill reference already used");
-      db.set("refs", key("bill", bill), { customer: c.id, day, exclusive: true });
-      assert(!(await db.get("loads", bill)), "Bill reference already used");
-      const a = await customerAvailable(db, c, day);
-      assert(
-        !e.offline && creditAllowed(a, amount),
-        "Post JCB billing online with approved credit",
-      );
-      db.set("jobs", id, { ...p, bill, day, working, travelFee, amount });
-      db.set("loads", bill, {
-        customer: c.id,
-        bill,
-        site: name(p.site),
-        material: "JCB",
-        working,
-        travelFee,
-        rate: p.rate,
-        unit: "hour",
-        quantity: Math.round(working * 1000 / 60),
-        day,
-        at: madeAt,
-        total: amount,
-        due: amount,
-        dueDate: date(p.dueDate),
-      });
-      await allocate(db, c.id);
-      break;
-    }
     case "hire": {
       const v = await need(db, "vehicles", p.vehicle),
         start = date(p.start),
@@ -1573,7 +1604,7 @@ export async function post(db, e, actor, now = Date.now()) {
       break;
     }
     case "writeoff": {
-      const l = await need(db, "loads", p.ref),
+      const l = await headOf(db, await need(db, "loads", p.ref)),
         amount = positive(p.amount);
       assert(
         note(p.reason) && l.due >= amount,
@@ -1742,7 +1773,7 @@ export async function post(db, e, actor, now = Date.now()) {
       const typed = w.details.bill,
         claim = typed && (await db.get("refs", key("bill", typed)));
       const bill =
-        typed && !claim?.cancelled && !billTaken(claim, w.customer, day)
+        typed && !claim?.cancelled && !(w.details.job && claim) && !billTaken(claim, w.customer, day)
           ? typed
           : await billNumber(db);
       const approval = { by: actor.uid, at: now, amount, dueDate, event: id };
@@ -1764,7 +1795,7 @@ export async function post(db, e, actor, now = Date.now()) {
       break;
     }
     case "allowDelivery": {
-      const l = await need(db, "loads", p.ref),
+      const l = await headOf(db, await need(db, "loads", p.ref)),
         dueDate = date(p.dueDate || l.dueDate);
       assert(
         ["warn", "hold"].includes(await deliveryOf(db, l, day)),
@@ -1851,8 +1882,9 @@ async function receive(db, p, actor, id, day, at, reviewable, madeAt = at) {
     throw new Error("Bank reference already used");
   }
   // Money sent for a bill that has since been cancelled becomes an advance.
-  const target = p.target ? name(p.target) : "",
-    cancelled = target && (await db.get("loads", target))?.cancelled;
+  const chosen = p.target ? await headOf(db, await db.get("loads", name(p.target))) : null,
+    target = chosen?.id || (p.target ? name(p.target) : ""),
+    cancelled = chosen?.cancelled;
   const holder = actor.role === "driver" ? actor.uid : "drawer";
   b.used[p.serial] = id;
   db.set("books", b.id, { ...b, last: Math.max(b.last, p.serial), day });

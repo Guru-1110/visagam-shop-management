@@ -38,6 +38,11 @@ const tamil = {
   "Days to pay must be 0 to 365": "பணம் செலுத்தும் நாட்கள் 0 முதல் 365 வரை இருக்க வேண்டும்",
   "Close the earlier day first": "முதலில் முந்தைய நாளை முடிக்கவும்",
   "This is not a bill yet. Wait for the owner’s approval": "இது இன்னும் பில் அல்ல. உரிமையாளர் ஒப்புதலுக்குக் காத்திருக்கவும்",
+  "Add 1 to 20 items": "1 முதல் 20 பொருட்கள் வரை சேர்க்கவும்",
+  "Load reference already billed": "இந்த லோடு எண்ணுக்கு ஏற்கெனவே பில் உள்ளது",
+  "Bill reference already used": "இந்த பில் எண் ஏற்கெனவே பயன்படுத்தப்பட்டது",
+  "Use the owner-approved material rate": "உரிமையாளர் நிர்ணயித்த விலையைப் பயன்படுத்தவும்",
+  "Use the registered stock unit": "பொருளுக்குப் பதிவு செய்த அலகைப் பயன்படுத்தவும்",
   "This action requires a connection": "இதற்கு இணைய இணைப்பு தேவை",
   "Sign-in expired": "உள்நுழைவு காலாவதியானது",
 };

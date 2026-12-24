@@ -5,26 +5,74 @@ import {
   creditAllowed,
   creditFor,
   deliveryState,
+  jcbWork,
   openDays,
+  saleTotal,
 } from "../functions/ledger.js";
 const rows = (data, table) => Object.values(data[table] || {});
 const ofCustomer = (data, table, id) => rows(data, table).filter((x) => x.customer === id);
+const total = (list, field) => list.reduce((n, l) => n + (l[field] || 0), 0);
+// One row for a whole bill. Its money is on the first item, and older bills can have several
+// loads that were billed separately under one number, so the amounts are added up.
+const billRow = (lines) => ({
+  ...(lines.find((l) => !l.part) || lines[0]),
+  lines: lines.sort((a, b) => (a.line || 0) - (b.line || 0)),
+  total: total(lines, "total"),
+  due: total(lines, "due"),
+});
+export const billOf = (data, load) =>
+  billRow(ofCustomer(data, "loads", load.customer).filter((l) => l.bill === load.bill));
+export function billsOf(data) {
+  const bills = new Map();
+  for (const l of rows(data, "loads")) {
+    const id = l.bill + "|" + l.customer;
+    if (bills.has(id)) bills.get(id).push(l);
+    else bills.set(id, [l]);
+  }
+  return [...bills.values()].map(billRow);
+}
+// The state of the whole bill, asked with the bill or with any of its items.
+export function billStatus(data, load) {
+  const bill = load.lines ? load : billOf(data, load);
+  if (bill.cancelled) return "Cancelled";
+  if (deliveryFor(data, bill) !== "clear") return "Not verified";
+  return bill.due === 0 ? "Paid" : bill.due < bill.total ? "Partial" : "Due";
+}
 export const daysFrom = (n) => businessDay(new Date(Date.now() + n * 86400000));
 export const findCustomer = (data, typed) => {
   const wanted = String(typed || "").trim().toLowerCase();
   return rows(data, "customers").find((c) => (c.name || c.id).toLowerCase() === wanted);
 };
 const paise = (v) => Math.round(Number(v || 0) * 100);
+const thousandths = (v) => Math.round(Number(v || 0) * 1000);
+// One item as it is typed, in the ledger's units.
+export const typedItem = (x) => ({ rate: paise(x.rate), quantity: thousandths(x.quantity) });
+const isJcb = (v) => "minutes" in v;
+function jcbTotal(v) {
+  const numbers = Object.fromEntries(
+    ["minutes", "breaks", "distance", "travelMinutes"].map((k) => [k, Number(v[k] || 0)]),
+  );
+  try {
+    return jcbWork({ ...numbers, method: v.method, rate: paise(v.rate), travelRate: paise(v.travelRate) }).total;
+  } catch {
+    return 0; // Not filled in yet.
+  }
+}
+// The first item is on the form itself. "added" holds the others.
 export const billTotal = (v) =>
-  Math.round((paise(v.rate) * Math.round(Number(v.quantity || 0) * 1000)) / 1000) +
-  paise(v.delivery) +
-  paise(v.tax);
+  isJcb(v)
+    ? jcbTotal(v)
+    : saleTotal({
+        items: [v, ...(v.added || [])].map(typedItem),
+        delivery: paise(v.delivery),
+        tax: paise(v.tax),
+      });
 // The money on the bill being typed: what is paid, what is not, and who may allow the rest.
 export function billMoney(v, data) {
   const total = billTotal(v),
     cash = paise(v.paid),
     digital = paise(v.digital),
-    customer = findCustomer(data, v.customer),
+    customer = isJcb(v) ? data.customers[v.customer] : findCustomer(data, v.customer),
     id = customer?.id,
     advance = customer
       ? Math.min(total, advanceFor(ofCustomer(data, "receipts", id), v.load))
@@ -46,7 +94,7 @@ export function billMoney(v, data) {
     needsPhone: unpaid > 0 && !customer?.phone && !customer?.hasPhone,
     needsOwner: unpaid > 0 && !v.reserve && !creditAllowed(credit, unpaid),
     // Bank money may leave the shop as credit only when the limit covers it as well.
-    holdsDelivery: digital > 0 && !creditAllowed(credit, unpaid + digital),
+    holdsDelivery: !isJcb(v) && digital > 0 && !creditAllowed(credit, unpaid + digital),
   };
 }
 export const deliveryFor = (data, load) =>
