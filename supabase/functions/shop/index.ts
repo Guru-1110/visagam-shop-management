@@ -33,9 +33,14 @@ Deno.serve(async (req) => {
       },
     );
     if (!userResponse.ok) {
-      if (userResponse.status >= 500)
-        throw Error("Authentication service unavailable");
-      deny();
+      // An expired sign-in can be renewed. It must not look like a refused device,
+      // because the app closes its ledger when a device is refused.
+      if ([401, 403].includes(userResponse.status))
+        return Response.json(
+          { error: "Sign-in expired" },
+          { headers, status: 401 },
+        );
+      throw Error("Authentication service unavailable");
     }
     const uid = (await userResponse.json()).id;
     const { method, payload: p } = await req.json(),

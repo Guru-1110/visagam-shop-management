@@ -15,7 +15,9 @@ let database,
   session,
   listener = () => {},
   cache,
-  lastError = "";
+  lastError = "",
+  retry,
+  stopWaiting = () => {};
 function openDb() {
   if (!database)
     database = new Promise((resolve, reject) => {
@@ -124,6 +126,24 @@ async function save(value) {
   }
   channel?.postMessage(k);
 }
+async function openLedger(uid) {
+  const actor = { shop, uid, device: deviceFor(uid) };
+  cache = null;
+  session = actor;
+  lastError = "";
+  listener();
+  const workspace = await io(key(actor));
+  if (session !== actor) return;
+  cache = workspace?.revoked ? null : workspace;
+  if (cache) session = cache.actor;
+  listener();
+}
+function closeLedger() {
+  cache = null;
+  session = null;
+  lastError = "";
+  listener();
+}
 export async function init() {
   if (!live) {
     session = practiceActor;
@@ -142,20 +162,23 @@ export async function init() {
     listener();
     return;
   }
+  // Ask the browser not to clear entries that are still waiting to be sent.
+  void navigator.storage?.persist?.().catch(() => {});
+  if (freeShared) {
+    // Open the ledger of the person already signed in, without waiting for the network.
+    const uid = (await import("./freeClient.js")).savedUser();
+    if (uid) await openLedger(uid);
+    // A renewal that fails now would delay the next one by a minute after the signal returns.
+    if (uid && !navigator.onLine)
+      await new Promise((ok) => {
+        window.addEventListener("online", ok, { once: true });
+        stopWaiting = ok;
+      });
+  }
   const { auth, authApi } = await firebaseClient();
   authApi.onAuthStateChanged(auth, async (user) => {
-    cache = null;
-    session = null;
-    lastError = "";
-    listener();
-    if (!user) return;
-    const actor = { shop, uid: user.uid, device: deviceFor(user.uid) };
-    session = actor;
-    const workspace = await io(key(actor));
-    if (session !== actor) return;
-    cache = workspace?.revoked ? null : workspace;
-    if (cache) session = cache.actor;
-    listener();
+    if (!user) return closeLedger();
+    if (session?.uid !== user.uid) await openLedger(user.uid);
     await sync();
   });
 }
@@ -164,8 +187,11 @@ export async function login(email, password) {
   await authApi.signInWithEmailAndPassword(auth, email, password);
 }
 export async function logout() {
+  closeLedger();
+  if (freeShared) (await import("./freeClient.js")).forgetUser();
   const { auth, authApi } = await firebaseClient();
   await authApi.signOut(auth);
+  stopWaiting();
 }
 const offlineTypes = [
   "sale",
@@ -315,7 +341,8 @@ export async function submit(type, p, day = businessDay(), attachment = null) {
     }
   });
   if (live && !offline) {
-    await sync();
+    // The entry is already saved, so a weak signal must not hold up the counter.
+    await Promise.race([sync(), new Promise((ok) => setTimeout(ok, 8000))]);
     const after = await io(key(a));
     const item = after.queue.find((x) => x.id === id);
     if (item?.state === "rejected") throw Error(item.error);
@@ -328,9 +355,18 @@ export async function sync() {
   if (!live || !session || !navigator.onLine) return;
   const a = { ...session },
     k = key(a);
+  const { call, ready } = await firebaseClient();
+  // Without a renewed sign-in the server would refuse. Keep the ledger open and try again soon.
+  if (ready && !(await ready())) {
+    if (!session || key(session) !== k) return;
+    lastError = "Waiting for the connection to the shop";
+    listener();
+    clearTimeout(retry);
+    retry = setTimeout(sync, 5000);
+    return;
+  }
   await lock(k, async () => {
     try {
-      const { call } = await firebaseClient();
       let value = await io(k);
       const getView = () =>
         call("workspace", { shop: a.shop, device: a.device });

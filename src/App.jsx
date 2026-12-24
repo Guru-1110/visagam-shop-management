@@ -57,6 +57,7 @@ import {
   sharedSite,
 } from "./store.js";
 import { forms, optionsTa } from "./forms.js";
+import { say } from "./messages.js";
 import { Entry, Modal, PrintBill, rupees } from "./Entry.jsx";
 import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
 import "./style.css";
@@ -189,7 +190,11 @@ function Login({ s }) {
             try {
               await login(email, pass);
             } catch (e) {
-              F(e.message);
+              F(
+                navigator.onLine
+                  ? e.message
+                  : "No signal. Connect to the internet to sign in. · இணைப்பு இல்லை. உள்நுழைய இணையத்துடன் இணைக்கவும்.",
+              );
             }
           }}
         >
@@ -1183,13 +1188,18 @@ export default function App() {
           {(state.lastError || queue.length > 0) && (
             <div className="notice">
               <span>
-                {state.lastError ||
-                  queue.length +
-                    " " +
-                    t(
-                      "device entries awaiting sync or review",
-                      "சாதன பதிவுகள் நிலுவை",
-                    )}
+                {[
+                  say(state.lastError, ta),
+                  queue.length > 0 &&
+                    queue.length +
+                      " " +
+                      t(
+                        "device entries awaiting sync or review",
+                        "சாதன பதிவுகள் நிலுவை",
+                      ),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
               <button
                 onClick={() => {
