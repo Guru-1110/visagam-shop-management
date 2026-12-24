@@ -20,6 +20,8 @@ export function Reconcile({ data, actor, t, queue }) {
       (v) => v.active && v.expected !== false && v.submitted !== day,
     ),
     digital = entries("receipts").filter((r) => !r.verified);
+  const final = d.status === "final";
+  const custody = final && d.custody ? d.custody : entries("funds");
   const expected =
     d.status === "final" ? d.expected : data.funds.drawer?.balance;
   return (
@@ -42,7 +44,7 @@ export function Reconcile({ data, actor, t, queue }) {
           [
             t("Driver cash outstanding", "ஓட்டுநர் கையிருப்பு"),
             rupees(
-              entries("funds")
+              custody
                 .filter((x) => x.id !== "drawer")
                 .reduce((n, x) => n + x.balance, 0),
             ),
@@ -56,14 +58,14 @@ export function Reconcile({ data, actor, t, queue }) {
       </div>
       <dl className="recon-list">
         {[
-          [t("Missing slip numbers", "விடுபட்ட ரசீதுகள்"), gap.join(", ") || "—"],
+          [t("Missing slip numbers", "விடுபட்ட ரசீதுகள்"), (final ? d.gaps || [] : gap).join(", ") || "—"],
           [
             t("Devices yet to finish", "முடிக்காத சாதனங்கள்"),
-            devices.map((v) => v.id).join(", ") || "—",
+            (final ? d.missingDevices || [] : devices.map((v) => v.id)).join(", ") || "—",
           ],
           [
             t("Unverified bank receipts", "சரிபார்க்காத வங்கி வரவு"),
-            digital.length,
+            final && d.pendingBank ? d.pendingBank.length : digital.length,
           ],
           [t("Unsynced on this device", "இந்த சாதன நிலுவை"), queue.length],
         ].map(([k, v]) => (

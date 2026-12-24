@@ -126,7 +126,13 @@ Deno.serve(async (req) => {
                 (t === "events" && row.uid !== uid))
             )
               continue;
-            if (t === "customers" && actor.role !== "owner") delete row.phone;
+            if (actor.role !== "owner") {
+              if (t === "customers") delete row.phone;
+              if (t === "events") {
+                delete row.fingerprint;
+                if (row.p) delete row.p.phone;
+              }
+            }
             data[t][row.id] = row;
           }
         }
@@ -154,6 +160,10 @@ Deno.serve(async (req) => {
             }
           }
         out = { actor, data };
+      } else if (method === "backup") {
+        if (actor.role !== "owner") deny();
+        out = await tx`select shop, category, id, body from visagam.records
+          where shop=${shop} order by category, id`;
       } else if (method === "staffAccess") {
         if (actor.role !== "owner" || typeof p.active !== "boolean") deny();
         const id = name(p.id);

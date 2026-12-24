@@ -123,7 +123,7 @@ export const forms = {
       custom("unit"),
       q(),
       cash("rate"),
-      txt("bill"),
+      txt("bill", true),
       txt("load"),
       dt("dueDate"),
       cash("delivery", true),
@@ -298,7 +298,7 @@ export const forms = {
       n("distance"),
       s("method", ["Free", "Flat", "Per km", "Per hour"]),
       cash("travelRate", true, (p) => p.method !== "Free"),
-      txt("bill"),
+      txt("bill", true),
       dt("dueDate"),
       txt("invoiceDoc", true),
     ],
@@ -445,6 +445,13 @@ export function choices(source, data, a, p = {}) {
     failedMessages: () => vals("messages").filter((x) => x.status === "failed"),
     jcbs: () => vals("vehicles").filter((x) => x.kind === "JCB"),
   };
+  if (source === "loads" || source === "openLoads") {
+    const loads = source === "openLoads" ? map.openLoads() : vals("loads");
+    return loads
+      .filter(x => !p.customer || x.customer === p.customer)
+      .map(x => [x.id, [x.bill, data.customers[x.customer]?.name || x.customer,
+        x.material, x.site, x.id.slice(-6)].filter(Boolean).join(" · ")]);
+  }
   return (map[source] ? map[source]() : vals(source)).map((x) => [
     x.id,
     x.ref || x.name || (x.book ? x.book + "-" + x.serial : x.id),

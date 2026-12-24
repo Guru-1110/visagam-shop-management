@@ -5,9 +5,10 @@ import {
   post,
 } from "../functions/ledger.js";
 import { practiceData, practiceActor } from "./practice.js";
-export const freeShared = Boolean(import.meta.env.VITE_SUPABASE_URL);
-export const live =
-  freeShared || Boolean(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+export const sharedSite = Boolean(import.meta.env.VITE_SUPABASE_URL || import.meta.env.VITE_FIREBASE_PROJECT_ID);
+export const live = sharedSite && location.hash !== "#practice";
+export const freeShared = live && Boolean(import.meta.env.VITE_SUPABASE_URL);
+
 const shop = import.meta.env.VITE_SHOP_ID || "visagam";
 let database,
   cloud,
@@ -118,7 +119,7 @@ async function save(value) {
   const k = key(value.actor);
   await io(k, value);
   if (session && key(session) === k) {
-    cache = value;
+    cache = value.revoked ? null : value;
     listener();
   }
   channel?.postMessage(k);
@@ -150,7 +151,9 @@ export async function init() {
     if (!user) return;
     const actor = { shop, uid: user.uid, device: deviceFor(user.uid) };
     session = actor;
-    cache = await io(key(actor));
+    const workspace = await io(key(actor));
+    if (session !== actor) return;
+    cache = workspace?.revoked ? null : workspace;
     if (cache) session = cache.actor;
     listener();
     await sync();
@@ -318,7 +321,8 @@ export async function submit(type, p, day = businessDay(), attachment = null) {
     if (item?.state === "rejected") throw Error(item.error);
     result = after.data.events[id] || (!item ? { status: "posted" } : null);
   }
-  return { ...(result || { status: "queued", id }), receiptNumber: issued };
+  const bill = type === "sale" && cache?.actor.uid === a.uid ? cache.data.loads[p.load]?.bill : null;
+  return { ...(result || { status: "queued", id }), receiptNumber: issued, bill };
 }
 export async function sync() {
   if (!live || !session || !navigator.onLine) return;
@@ -361,14 +365,18 @@ export async function sync() {
       const view = await getView();
       if (session && key(session) === k) session = view.actor;
       lastError = "";
-      await save({ ...value, ...view, updated: Date.now() });
+      await save({ ...value, ...view, revoked: false, updated: Date.now() });
     } catch (e) {
+      if (!session || key(session) !== k) return;
       lastError = e.message;
       if (
         e.code === "functions/permission-denied" &&
         session &&
         key(session) === k
       ) {
+        const prior = await io(k);
+        if (prior) await io(k, { ...prior, revoked: true });
+        if (!session || key(session) !== k) return;
         cache = null;
         session = { shop: a.shop, uid: a.uid, device: a.device };
       }

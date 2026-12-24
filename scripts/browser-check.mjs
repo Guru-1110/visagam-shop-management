@@ -50,7 +50,8 @@ try {
   const dlg = p.getByRole("dialog");
   await dlg.getByLabel("Delivery site").fill("சாயல்குடி");
   await dlg.getByLabel("Rate (₹)").fill("1200");
-  await dlg.getByLabel("Bill-book number").fill("BROWSER-1");
+  await dlg.getByPlaceholder("Type a name or choose a saved customer").fill("Murugan Builders");
+  await dlg.getByRole("button", { name: "More details" }).click();
   await dlg.getByLabel("Load reference").fill("LOAD-BROWSER");
   await dlg.getByRole("button", { name: "Save entry" }).click();
   await dlg.waitFor({ state: "hidden" });
@@ -64,10 +65,10 @@ try {
   await dlg.getByRole("button", { name: "Save entry" }).click();
   await p.locator("tbody tr").filter({ hasText: "Murugan Trading" }).waitFor();
   await p.getByRole("button", { name: "Bills", exact: true }).click();
-  await p.getByRole("textbox", { name: "Search records" }).fill("BROWSER-1");
+  await p.getByRole("textbox", { name: "Search records" }).fill("VB-000001");
   assert.equal(await p.locator("tbody tr").count(), 1);
   await p.getByRole("button", { name: "View details LOAD-BROWSER" }).click();
-  await p.getByRole("heading", { name: /Bill copy.*BROWSER/ }).waitFor();
+  await p.getByRole("heading", { name: /Bill copy.*VB-000001/ }).waitFor();
   await p.getByRole("button", { name: "Close", exact: true }).click();
   await p.getByRole("button", { name: "தமிழ்", exact: true }).click();
   assert.equal(await p.locator("html").getAttribute("lang"), "ta");

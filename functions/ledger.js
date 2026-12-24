@@ -205,6 +205,22 @@ async function customerAvailable(db, c, day) {
     overdue: loads.some((x) => x.due > 0 && x.dueDate < day),
   };
 }
+async function billNumber(db, supplied) {
+  if (supplied) return name(supplied);
+  const counter = await db.get("settings", "billSequence");
+  let next = counter?.last || 0;
+  let bill;
+  do {
+    next++;
+    bill = "VB-" + String(next).padStart(6, "0");
+  } while (
+    (await db.get("refs", key("bill", bill))) ||
+    (await db.where("loads", "bill", bill)).length
+  );
+  db.set("settings", "billSequence", { last: next });
+  return bill;
+}
+
 export async function post(db, e, actor, now = Date.now()) {
   const { id, type, day, p = {} } = e;
   name(id);
@@ -539,15 +555,15 @@ export async function post(db, e, actor, now = Date.now()) {
         }
       }
       assert(c, "Customer not found");
-      const bill = name(p.bill),
-        load = name(p.load);
+      const bill = await billNumber(db, p.bill);
+      const load = name(p.load);
       assert(!(await db.get("loads", load)), "Load reference already billed");
       const billClaim = await db.get("refs", key("bill", bill));
       assert(
-        !billClaim || billClaim.customer === c.id,
+        !billClaim || (billClaim.customer === c.id && !billClaim.exclusive && (!billClaim.day || billClaim.day === day)),
         "Bill already belongs to another customer",
       );
-      db.set("refs", key("bill", bill), { customer: c.id });
+      db.set("refs", key("bill", bill), { customer: c.id, day });
       const q = qty(p.quantity),
         rate = money(p.rate),
         delivery = money(p.delivery || 0),
@@ -736,6 +752,8 @@ export async function post(db, e, actor, now = Date.now()) {
         ...d,
         status: "final",
         expected,
+        custody: (await db.all("funds")).filter(x => x.id !== "drawer" && x.balance !== 0),
+        pendingBank: (await db.all("receipts")).filter(x => !x.verified).map(x => x.id),
         variance: d.counted - expected,
         missingDevices: devices.map((x) => x.id),
         gaps,
@@ -1044,19 +1062,27 @@ export async function post(db, e, actor, now = Date.now()) {
       const amount = money(
         Math.round((working * money(p.rate)) / 60) + travelFee,
       );
-      const bill = name(p.bill);
+      const bill = await billNumber(db, p.bill);
+      assert(!(await db.get("refs", key("bill", bill))) &&
+        !(await db.where("loads", "bill", bill)).length, "Bill reference already used");
+      db.set("refs", key("bill", bill), { customer: c.id, day, exclusive: true });
       assert(!(await db.get("loads", bill)), "Bill reference already used");
       const a = await customerAvailable(db, c, day);
       assert(
         !e.offline && a.free >= amount && !a.overdue,
         "Post JCB billing online with approved credit",
       );
-      db.set("jobs", id, { ...p, day, working, travelFee, amount });
+      db.set("jobs", id, { ...p, bill, day, working, travelFee, amount });
       db.set("loads", bill, {
         customer: c.id,
         bill,
         site: name(p.site),
         material: "JCB",
+        working,
+        travelFee,
+        rate: p.rate,
+        unit: "hour",
+        quantity: Math.round(working * 1000 / 60),
         day,
         total: amount,
         due: amount,

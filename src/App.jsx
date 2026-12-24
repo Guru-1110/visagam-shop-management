@@ -54,6 +54,7 @@ import {
   referEntry,
   firebaseClient,
   freeShared,
+  sharedSite,
 } from "./store.js";
 import { forms, optionsTa } from "./forms.js";
 import { Entry, Modal, PrintBill, rupees } from "./Entry.jsx";
@@ -167,11 +168,11 @@ function Login({ s }) {
       <h1>Shop sign in</h1>
       {s.session ? (
         <>
-          <p>Device approval required</p>
+          <p>{s.lastError ? "Check shop access" : "Connecting to the shop…"}</p>
           <code>
-            {s.session.uid}
+            User ID · {s.session.uid}
             <br />
-            {s.session.device}
+            Device ID · {s.session.device}
           </code>
           <p>{s.lastError}</p>
           <button className="button primary" onClick={sync}>
@@ -214,6 +215,9 @@ function Login({ s }) {
           {err && <p>{err}</p>}
         </form>
       )}
+      <button className="text-btn" onClick={() => location.replace("/?mode=demo#practice")}>
+        Try with sample data · பயிற்சி
+      </button>
     </main>
   );
 }
@@ -285,6 +289,24 @@ function Dashboard({ data, ta, t, go, act, actor }) {
     dispatch = trips.filter((x) => x.day === today);
   return (
     <>
+      {actor.role === "owner" && live && (
+        !Object.keys(data.stock).length ?
+          <div className="notice"><span>{t("Add your first material and selling price to start billing.", "முதல் பொருளையும் விலையையும் சேர்க்கவும்.")}</span>
+            <button onClick={() => act("material")}>{t("Add material", "பொருள் சேர்க்க")}</button></div>
+          : !Object.values(data.books).some(b => b.collector === actor.uid && b.last < b.end && (!b.issuingDevice || b.issuingDevice === actor.device)) &&
+          <div className="notice"><span>{t("Set the receipt numbers for this counter before collecting cash.", "ரொக்க வசூலுக்கு ரசீது எண்களை அமைக்கவும்.")}</span>
+            <button onClick={() => act("book")}>{t("Set up receipt book", "ரசீது புத்தகம்")}</button></div>
+      )}
+      {actor.role === "owner" && !live && (
+        <details className="practice-guide">
+          <summary>{t("Try a sale with sample data", "மாதிரி விற்பனை பயிற்சி")}</summary>
+          <ol>
+            <li>{t("Open New bill. Enter Demo Kumar and a delivery site.", "புதிய பில்லில் பெயர் மற்றும் இடத்தை உள்ளிடவும்.")}</li>
+            <li>{t("Choose Cement and enter 2 bags. Check the total of ₹780.", "சிமெண்ட் 2 மூட்டை தேர்வு செய்து ₹780 சரிபார்க்கவும்.")}</li>
+            <li>{t("Choose Paid in full · Cash, then Save entry. Open the bill below to print it.", "முழு ரொக்கப் பணம் தேர்வு செய்து சேமிக்கவும். கீழே பில்லைத் திறந்து அச்சிடவும்.")}</li>
+          </ol>
+        </details>
+      )}
       <section className="metrics">
         <Card
           label={t("Sales today", "இன்றைய விற்பனை")}
@@ -878,6 +900,49 @@ function download(file, value) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(u), 1000);
 }
+function Backup({ t, actor, onClose }) {
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function backup(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const password = form.elements.password.value;
+    if (password !== form.elements.repeat.value) {
+      setMessage(t("Passwords differ", "கடவுச்சொற்கள் வேறுபடுகின்றன"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const client = await firebaseClient();
+      const records = await client.call("backup", {shop: actor.shop, device: actor.device});
+      if (!Array.isArray(records) || !records.length) throw Error("No ledger records received");
+      const { encryptLedger } = await import("./backup.js");
+      const backup = await encryptLedger(records, password);
+      download("visagam-" + businessDay() + ".encrypted.json", backup);
+      form.reset();
+      setMessage(t("Check Downloads for your encrypted copy.", "பதிவிறக்கங்களில் நகலைச் சரிபார்க்கவும்."));
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={t("Encrypted backup", "பாதுகாக்கப்பட்ட நகல்")} onClose={onClose}>
+      <form className="access-form" onSubmit={backup}>
+        <p>{t("Includes synced shop records and attachments. Keep the backup password separately for recovery.",
+              "ஒத்திசைத்த பதிவுகளும் ஆவணங்களும் சேரும். கடவுச்சொல்லை தனியே பாதுகாக்கவும்.")}</p>
+        <label>{t("Backup password · 14 or more characters", "கடவுச்சொல் · குறைந்தது 14 எழுத்துகள்")}
+          <input name="password" type="password" minLength={14} required autoComplete="new-password" /></label>
+        <label>{t("Repeat password", "மீண்டும் உள்ளிடவும்")}
+          <input name="repeat" type="password" required autoComplete="new-password" /></label>
+        <button disabled={busy} className="button primary">{t("Download backup", "நகலைப் பதிவிறக்கு")}</button>
+        <p role="status">{message}</p>
+      </form>
+    </Modal>
+  );
+}
+
 export default function App() {
   const [state, setState] = useState(snapshot),
     [page, P] = useState("overview"),
@@ -918,6 +983,8 @@ export default function App() {
   const data = state.cache?.data,
     actor = state.session;
   const stage = data?.settings.shop?.stage || "1a";
+  const previous = data?.settings.activeDay?.day;
+  const needsClose = previous && previous < businessDay() && data.days[previous]?.status !== "final";
   const visibleRelease = (id) =>
     !live ||
     ["1a", "1b", "1c", "2"].indexOf(stage) >=
@@ -1095,6 +1162,9 @@ export default function App() {
                   ? t("Practice data", "பயிற்சி தரவு")
                   : data.settings.shop?.scope || "Pilot"}{" "}
                 <span>·</span> {t("Sayalkudi shop", "சாயல்குடி கடை")}
+                {sharedSite && <button className="text-btn" onClick={() => location.assign(live ? "/?mode=demo#practice" : "/")}>
+                  {live ? t("Practice", "பயிற்சி") : t("Back to shop", "கடைக்கு திரும்பு")}
+                </button>}
               </p>
             </div>
             {roles[primary]?.includes(actor.role) && (
@@ -1104,6 +1174,12 @@ export default function App() {
               </button>
             )}
           </div>
+          {needsClose && page !== "close" && (
+            <div className="notice">
+              <span>{t("Finish the previous day before entering new sales", "புதிய விற்பனைக்கு முன் முந்தைய நாளை முடிக்கவும்")} · {previous}</span>
+              <button onClick={() => go("close")}>{t("Review close", "கணக்கை சரிபார்")}</button>
+            </div>
+          )}
           {(state.lastError || queue.length > 0) && (
             <div className="notice">
               <span>
@@ -1183,7 +1259,7 @@ export default function App() {
               {page === "setup" && (
                 <div className="ops-line">
                   <span>
-                    {t("Last server backup", "கடைசி காப்புப்பிரதி")}:{" "}
+                    {freeShared ? t("Last database snapshot", "கடைசி தரவுத்தள நகல்") : t("Last server backup", "கடைசி காப்புப்பிரதி")}:{" "}
                     {data.settings.backup?.at
                       ? new Date(data.settings.backup.at).toLocaleString()
                       : t("No verified backup yet", "இன்னும் உறுதிசெய்யப்படவில்லை")}
@@ -1195,6 +1271,11 @@ export default function App() {
                     >
                       <Download size={15} />
                       {t("Export records", "பதிவிறக்கு")}
+                    </button>
+                  )}
+                  {freeShared && actor.role === "owner" && (
+                    <button disabled={!online} onClick={() => act("backup")}>
+                      {t("Encrypted backup", "பாதுகாக்கப்பட்ட நகல்")}
                     </button>
                   )}
                   {live && actor.role === "owner" && (
@@ -1276,6 +1357,8 @@ export default function App() {
             ta={ta}
             onClose={() => A(null)}
           />
+        ) : modal.id === "backup" ? (
+          <Backup t={t} actor={actor} onClose={() => A(null)} />
         ) : modal.id === "access" ? (
           <Access t={t} onClose={() => A(null)} />
         ) : modal.id === "detail" ? (
@@ -1350,7 +1433,7 @@ export default function App() {
             onClose={() => A(null)}
             onSaved={(r) =>
               S(
-                r.status === "review"
+                (r.bill ? t("Bill ", "பில் ") + r.bill + " · " : "") + (r.status === "review"
                   ? r.reason
                   : r.receiptNumber
                     ? t("Receipt ", "ரசீது ") +
@@ -1361,7 +1444,7 @@ export default function App() {
                         : t("Saved", "சேமிக்கப்பட்டது"))
                     : r.status === "queued"
                       ? t("Saved on this device", "சாதனத்தில் சேமிக்கப்பட்டது")
-                      : t("Entry posted", "பதிவு சேமிக்கப்பட்டது"),
+                      : t("Entry posted", "பதிவு சேமிக்கப்பட்டது")),
               )
             }
           />

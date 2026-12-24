@@ -1225,3 +1225,37 @@ select {
     width: 75px;
   }
 }
+
+@media print {
+  .modal .print-bill { padding: 2mm; overflow-wrap: anywhere; }
+  .print-bill .shop-logo { max-width: 85%; height: auto; }
+  .print-bill .print-line { break-inside: avoid; gap: 2mm; }
+}
+
+.invoice-sheet { color: #163837; background: white; font-variant-numeric: tabular-nums; }
+.invoice-head { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; border-bottom: 3px solid #105451; padding-bottom: 1rem; }
+.invoice-head img { width: 12rem; max-width: 45%; }
+.invoice-seller img { max-width: 100%; }
+.invoice-seller address { margin-top: .45rem; font-size: .85rem; line-height: 1.45; font-style: normal; }
+.invoice-head h2 { font-size: 1.15rem; margin: .25rem 0; }
+.invoice-sheet small { display: block; color: #505d5a; font-size: .8rem; }
+.invoice-customer { margin: 1.5rem 0; }
+.invoice-customer strong { display: block; margin-top: .25rem; font-size: 1.15rem; }
+.invoice-items { width: 100%; border-collapse: collapse; }
+.invoice-items th, .invoice-items td { text-align: right; white-space: normal; padding: .65rem .35rem; color: inherit; border-bottom: 1px solid #ccd4d1; }
+.invoice-items th:first-child, .invoice-items td:first-child { text-align: left; }
+.invoice-items th { background: #eef4f2; }
+.invoice-totals { width: 18rem; max-width: 100%; margin: 1.25rem 0 0 auto; break-inside: avoid; }
+.invoice-totals div { display: flex; justify-content: space-between; gap: .8rem; padding: .4rem 0; }
+.invoice-totals dd { margin: 0; font-weight: bold; }
+.invoice-totals .invoice-due { border-top: 2px solid #105451; font-size: 1.1rem; font-weight: bold; }
+@media print {
+  .modal[open]:has(.invoice-sheet) { max-width: none; width: 100%; padding: 0; display: block; }
+  .invoice-items tr { break-inside: avoid; }
+  .invoice-items thead { display: table-header-group; }
+}
+
+.practice-guide { margin-bottom: 1rem; color: #135651; }
+.practice-guide summary { cursor: pointer; font-weight: 600; }
+.practice-guide li { margin-block: .5rem; line-height: 1.5; }
+.bill-total { flex-wrap: wrap; gap: .6rem; }
