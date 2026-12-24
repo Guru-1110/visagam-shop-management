@@ -144,3 +144,29 @@ test("a driver receives the shop's stage, so their app shows the trips page", as
   shop.put("settings", "activeDay", { day: "2026-12-01" });
   assert.deepEqual((await shop.view(driver)).settings, { shop: { id: "shop", stage: "2" } });
 });
+test("cancelling and reversing work through the server, for the owner only", async (t) => {
+  const { shop, owner, cashier, run } = await yard(t);
+  await run("customer", { customer: "Buyer", limit: 1000000 });
+  await run("book", { book: "A", collector: cashier.uid, start: 1, end: 9 });
+  const bill = (load, paid) =>
+    shop.post(cashier, "sale", {
+      load, customer: "Buyer", site: "Site", material: "Sand", unit: "unit", quantity: 2000,
+      rate: 100000, dueDate: "2026-12-31", ...paid,
+    }, { format: 2 });
+  const first = await bill("L1", { paid: 50000, book: "A", serial: 1 });
+  assert.equal(first.status, 200);
+  assert.equal((await bill("L2")).status, 200);
+  const reason = "Wrong customer";
+  assert.equal((await shop.post(cashier, "cancelBill", { ref: "L1", reason })).status, 422);
+  const id = (await run("cancelBill", { ref: "L1", reason })).id;
+  assert.deepEqual(
+    Object.values(shop.table("loads")).map((l) => [l.due, l.cancelled || ""]),
+    [[0, id], [150000, ""]],
+  );
+  // The same entry sent again changes nothing.
+  const event = { ...shop.table("events")[id], shop: "visagam" };
+  assert.equal((await shop.call(owner, "submitEvent", { event })).body.status, "posted");
+  await run("reverseReceipt", { ref: first.id, reason });
+  assert.equal(shop.table("loads").L2.due, 200000);
+  assert.equal(shop.table("funds").drawer.balance, 0);
+});

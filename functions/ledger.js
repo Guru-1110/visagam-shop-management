@@ -35,6 +35,8 @@ export const roles = {
   messageRetry: ["owner"],
   refund: ["owner"],
   writeoff: ["owner"],
+  cancelBill: ["owner"],
+  reverseReceipt: ["owner"],
   returnStock: ["owner"],
   markBook: ["owner", "cashier", "driver"],
 };
@@ -184,10 +186,39 @@ async function account(db, id) {
 async function reference(db, kind, ref, id) {
   const k = key(kind, name(ref));
   const old = await db.get("refs", k);
-  if (old) return false;
+  if (old && !old.released) return false;
   db.set("refs", k, { event: id });
   return true;
 }
+const sum = (rows, field) => rows.reduce((n, r) => n + (r[field] || 0), 0);
+// A correction counts on the day it is made, so the totals of a closed day never change.
+export function salesOn(data, day) {
+  const loads = Object.values(data.loads);
+  return (
+    sum(loads.filter((l) => l.day === day), "total") -
+    sum(loads.filter((l) => l.cancelledOn === day), "total")
+  );
+}
+export function collectedOn(data, day) {
+  const receipts = Object.values(data.receipts).filter((r) => r.verified);
+  return (
+    sum(receipts.filter((r) => r.day === day), "amount") -
+    sum(receipts.filter((r) => r.reversedOn === day), "amount")
+  );
+}
+// Cash differences that day closes have recorded since this receipt, and no other
+// reversed receipt has used. The drawer was already corrected by these amounts.
+export function closedDifference(days, receipts, receipt) {
+  const closes = days.filter((d) => d.status === "final" && d.id >= receipt.day),
+    used = receipts.filter((r) => r.reversed && r.day >= receipt.day);
+  const total = (sign) =>
+    closes.reduce((n, d) => n + Math.max(0, sign * (d.variance || 0)), 0);
+  return {
+    short: Math.max(0, total(-1) - sum(used, "closedShort")),
+    extra: Math.max(0, total(1) - sum(used, "closedExtra")),
+  };
+}
+const sentOut = (load) => (load.dispatched || 0) - (load.returned || 0);
 async function reserveTotal(db, t, field, v) {
   return (await db.where(t, field, v)).reduce((n, r) => n + r.remaining, 0);
 }
@@ -321,7 +352,7 @@ export async function post(db, e, actor, now = Date.now()) {
   }
   // An entry from an older app, or one made with no signal, has already happened in the
   // shop. The owner reviews it, so it is never refused. Nothing may be changed before this.
-  function unknownName(message) {
+  function refuse(message) {
     assert(e.format !== 2 || e.offline, message);
     return review(message);
   }
@@ -455,7 +486,7 @@ export async function post(db, e, actor, now = Date.now()) {
                   actor,
                 )
               : name(p.subject);
-      if (!subject) return unknownName("Choose a driver from the staff list");
+      if (!subject) return refuse("Choose a driver from the staff list");
       if (!(await reference(db, "opening", ref, id))) {
         const claim = await db.get("refs", key("opening", ref));
         const original = await db.get("events", claim.event);
@@ -581,7 +612,7 @@ export async function post(db, e, actor, now = Date.now()) {
         device.submitted === r.day || (!device.active && note(p.reason)),
         "Reconcile the device before releasing the reservation",
       );
-      db.set(t, r.id, { ...r, remaining: 0 });
+      db.set(t, r.id, { ...r, remaining: 0, released: true });
       break;
     }
     case "sale": {
@@ -599,6 +630,8 @@ export async function post(db, e, actor, now = Date.now()) {
       const load = name(p.load);
       assert(!(await db.get("loads", load)), "Load reference already billed");
       const billClaim = await db.get("refs", key("bill", bill));
+      if (billClaim?.cancelled)
+        return refuse("This bill was cancelled. Use a new bill number");
       assert(
         !billClaim || (billClaim.customer === c.id && !billClaim.exclusive && (!billClaim.day || billClaim.day === day)),
         "Bill already belongs to another customer",
@@ -666,6 +699,7 @@ export async function post(db, e, actor, now = Date.now()) {
         dueDate: date(p.dueDate),
         day,
         invoiceDoc: note(p.invoiceDoc),
+        ...(credit && p.reserve ? { reserve: p.reserve, credit } : {}),
       });
       if (paid) {
         await receive(
@@ -689,6 +723,7 @@ export async function post(db, e, actor, now = Date.now()) {
     }
     case "verify": {
       const r = await need(db, "receipts", p.ref);
+      assert(!r.reversed, "This receipt was reversed");
       assert(
         !r.verified && note(p.bankRef),
         "Unverified digital receipt and bank reference required",
@@ -726,7 +761,7 @@ export async function post(db, e, actor, now = Date.now()) {
             ? await supplierFor(db, p, p.subject, actor)
             : name(p.subject);
       if (!who)
-        return unknownName(
+        return refuse(
           kind === "Wages"
             ? "Choose a worker from the list"
             : "Choose a supplier from the list",
@@ -804,7 +839,7 @@ export async function post(db, e, actor, now = Date.now()) {
         status: "final",
         expected,
         custody: (await db.all("funds")).filter(x => x.id !== "drawer" && x.balance !== 0),
-        pendingBank: (await db.all("receipts")).filter(x => !x.verified).map(x => x.id),
+        pendingBank: (await db.all("receipts")).filter(x => !x.verified && !x.reversed).map(x => x.id),
         variance: d.counted - expected,
         missingDevices: devices.map((x) => x.id),
         gaps,
@@ -945,13 +980,16 @@ export async function post(db, e, actor, now = Date.now()) {
         ? ""
         : (await known(db, "members", p.driver, isDriver))?.id;
       if (driver == null)
-        return unknownName("Choose a driver from the staff list");
+        return refuse("Choose a driver from the staff list");
       const supplier =
         route === "Godown → customer"
           ? ""
           : await supplierFor(db, p, p.supplier, actor);
-      if (supplier == null)
-        return unknownName("Choose a supplier from the list");
+      if (supplier == null) return refuse("Choose a supplier from the list");
+      if (route !== "Quarry → godown") {
+        const l = await need(db, "loads", p.load);
+        if (l.cancelled) return refuse("The bill for this load was cancelled");
+      }
       if (!(await reference(db, "dispatch", slip, id)))
         return review("Dispatch slip already used");
       const v = await need(db, "vehicles", p.vehicle);
@@ -960,7 +998,7 @@ export async function post(db, e, actor, now = Date.now()) {
         assert(
           l.material === m.id &&
             l.quantity > 0 &&
-            (l.dispatched || 0) + q <= l.quantity,
+            sentOut(l) + q <= l.quantity,
           "Dispatch exceeds billed load or material differs",
         );
         db.set("loads", l.id, { ...l, dispatched: (l.dispatched || 0) + q });
@@ -1040,6 +1078,18 @@ export async function post(db, e, actor, now = Date.now()) {
     case "returnStock": {
       const s = await need(db, "stock", p.material);
       assert(note(p.reason), "Explain the stock change");
+      if (type === "returnStock" && p.load) {
+        const l = await need(db, "loads", p.load);
+        assert(l.material === s.id, "This load carried another material");
+        assert(
+          qty(p.quantity) <= sentOut(l),
+          "This is more than was sent for the load",
+        );
+        db.set("loads", l.id, {
+          ...l,
+          returned: (l.returned || 0) + p.quantity,
+        });
+      }
       const q =
         type === "adjust" ? num(p.quantity) : s.quantity + qty(p.quantity);
       assert(
@@ -1231,6 +1281,127 @@ export async function post(db, e, actor, now = Date.now()) {
       });
       break;
     }
+    case "cancelBill": {
+      const first = await need(db, "loads", p.ref);
+      assert(note(p.reason), "Enter the reason");
+      assert(!first.cancelled, "This bill is already cancelled");
+      const lines = (await db.where("loads", "bill", first.bill)).filter(
+        (l) => l.customer === first.customer && !l.cancelled,
+      );
+      assert(
+        lines.every((l) => sentOut(l) === 0),
+        "Record the returned stock for this bill first",
+      );
+      const ids = lines.map((l) => l.id);
+      for (const l of lines) {
+        // Credit reserved for a phone comes back only while that phone can still use it.
+        const r = l.credit ? await db.get("reservations", l.reserve) : null;
+        if (
+          r?.day === day &&
+          !r.released &&
+          (await db.get("devices", r.device))?.submitted !== day
+        )
+          db.set("reservations", r.id, {
+            ...r,
+            remaining: r.remaining + l.credit,
+          });
+        for (const trip of await db.where("trips", "load", l.id))
+          if (trip.status === "Dispatched")
+            db.set("trips", trip.id, { ...trip, status: "Returned" });
+        db.set("loads", l.id, {
+          ...l,
+          due: 0,
+          cancelled: id,
+          cancelledOn: day,
+          cancelReason: note(p.reason),
+        });
+      }
+      for (const job of await db.where("jobs", "bill", first.bill))
+        db.set("jobs", job.id, { ...job, cancelled: id });
+      const claim = key("bill", first.bill);
+      db.set("refs", claim, {
+        ...(await db.get("refs", claim)),
+        customer: first.customer,
+        cancelled: true,
+      });
+      // The shop still holds the money, so it becomes the customer's advance.
+      for (const r of await db.where("receipts", "customer", first.customer)) {
+        const freed = ids.reduce((n, x) => n + (r.allocations[x] || 0), 0);
+        if (!freed && !ids.includes(r.target)) continue;
+        db.set("receipts", r.id, {
+          ...r,
+          available: r.available + freed,
+          target: ids.includes(r.target) ? "" : r.target,
+          allocations: Object.fromEntries(
+            Object.entries(r.allocations).filter(([x]) => !ids.includes(x)),
+          ),
+        });
+      }
+      await allocate(db, first.customer);
+      break;
+    }
+    case "reverseReceipt": {
+      const r = await need(db, "receipts", p.ref);
+      assert(note(p.reason), "Enter the reason");
+      assert(!r.reversed, "This receipt is already reversed");
+      assert(!r.refunded, "A receipt that was refunded cannot be reversed");
+      const closedShort = r.mode === "Cash" ? money(p.closedShort || 0) : 0,
+        closedExtra = r.mode === "Cash" ? money(p.closedExtra || 0) : 0;
+      if (closedShort || closedExtra) {
+        const open = closedDifference(
+          await db.all("days"),
+          await db.all("receipts"),
+          r,
+        );
+        assert(
+          !(closedShort && closedExtra) &&
+            closedShort <= Math.min(r.amount, open.short) &&
+            closedExtra <= open.extra,
+          "This does not match the difference recorded at the day close",
+        );
+      }
+      if (r.mode === "Cash") {
+        let cash = r.amount - closedShort + closedExtra;
+        const holder =
+          r.fund ||
+          ((await db.get("members", r.collector))?.role === "driver"
+            ? r.collector
+            : "drawer");
+        if (holder !== "drawer") {
+          // The driver may already have handed over some of it.
+          const held = (await db.get("funds", holder))?.balance || 0,
+            part = Math.min(cash, Math.max(0, held));
+          if (part) await fund(db, holder, -part);
+          cash -= part;
+        }
+        if (cash) await fund(db, "drawer", -cash);
+      }
+      for (const [load, amount] of Object.entries(r.allocations)) {
+        const l = await need(db, "loads", load);
+        db.set("loads", l.id, { ...l, due: l.due + amount });
+      }
+      // The correct receipt may carry the same bank reference.
+      for (const [kind, ref] of [
+        ["bank", r.bankRef],
+        ["bankMatch", r.bankMatch],
+      ]) {
+        const claim = r.mode !== "Cash" && ref && key(kind, name(ref));
+        if (claim && (await db.get("refs", claim))?.event === r.id)
+          db.set("refs", claim, { event: r.id, released: true });
+      }
+      db.set("receipts", r.id, {
+        ...r,
+        available: 0,
+        allocations: {},
+        reversed: id,
+        reversedOn: day,
+        reverseReason: note(p.reason),
+        closedShort,
+        closedExtra,
+      });
+      await allocate(db, r.customer);
+      break;
+    }
   }
   return record("posted");
 }
@@ -1277,15 +1448,20 @@ async function receive(db, p, actor, id, day, at, reviewable) {
     if (reviewable) return "Bank reference already used";
     throw new Error("Bank reference already used");
   }
+  // Money sent for a bill that has since been cancelled becomes an advance.
+  const target = p.target ? name(p.target) : "",
+    cancelled = target && (await db.get("loads", target))?.cancelled;
+  const holder = actor.role === "driver" ? actor.uid : "drawer";
   b.used[p.serial] = id;
   db.set("books", b.id, { ...b, last: Math.max(b.last, p.serial), day });
   const receipt = {
     customer: c.id,
     amount,
     available: amount,
-    target: p.target ? name(p.target) : "",
+    target: cancelled ? "" : target,
     allocations: {},
     mode,
+    fund: holder,
     verified: mode === "Cash",
     book: b.id,
     serial: p.serial,
@@ -1296,7 +1472,7 @@ async function receive(db, p, actor, id, day, at, reviewable) {
   };
   db.set("receipts", id, receipt);
   if (mode === "Cash")
-    await fund(db, actor.role === "driver" ? actor.uid : "drawer", amount);
+    await fund(db, holder, amount);
   if (c.sms && c.phone)
     db.set("messages", id, {
       status: "queued",
