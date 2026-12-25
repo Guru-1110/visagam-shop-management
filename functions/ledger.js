@@ -131,107 +131,128 @@ export function hideExpected(row) {
   for (const field of ["cash", "expected", "variance"]) delete row[field];
   if (row.physical != null) row.counted = row.physical;
 }
+// The numbers of a receipt book that were skipped.
+export const unusedSlips = (b) =>
+  b.gaps ||
+  Array.from({ length: Math.max(0, b.last - b.start + 1) }, (_, i) => b.start + i).filter((n) => !b.used[n]);
+export const slipUsed = (b, n) =>
+  b.gaps ? n >= b.start && n <= b.last && !b.gaps.includes(n) : !!b.used?.[n];
+const driverTables = ["trips", "receipts", "books", "funds", "devices", "members", "events", "customers", "settings"],
+  ownerTables = ["reviews", "wages", "costs"],
+  neverSent = ["refs", "evidence", "messages"];
+const pickFields = (row, fields) => Object.fromEntries(fields.map((k) => [k, row[k]]));
+// The load on a driver's trip, and what the customer still owes for its bill.
+const tripLoad = (row) =>
+  pickFields(row, [
+    "id", "customer", "site", "material", "quantity", "unit", "bill", "due", "total", "day",
+    ...(row.part ? ["part", "line"] : []),
+  ]);
+const nameOnly = (c) => ({ id: c.id, name: c.name });
+// Raise this when a role sees other rows or fields than before, so each phone gets everything again.
+export const viewVersion = 1;
+// What one person may see of a saved row. Null when they may not see it at all.
+function visibleRow(t, saved, { role, uid, device }, compact) {
+  if (neverSent.includes(t) || !allTables.includes(t)) return null;
+  // A cashier pays wages, so they choose a worker but do not see rates or dues.
+  if (t === "workers" && role !== "owner") return role === "cashier" ? { id: saved.id } : null;
+  if (role !== "owner" && ownerTables.includes(t)) return null;
+  if (role === "driver") {
+    if (!driverTables.includes(t)) return null;
+    // The app hides the trips page until it knows the shop has reached that stage.
+    if (t === "settings") return saved.id === "shop" ? pickFields(saved, ["id", "stage", "printSize"]) : null;
+    const mine =
+      t === "customers"
+        ? saved.collector === uid || saved.collectors?.includes(uid)
+        : t === "devices"
+          ? saved.id === device
+          : ["funds", "members"].includes(t)
+            ? saved.id === uid
+            : t === "trips"
+              ? saved.driver === uid
+              : t === "events"
+                ? saved.uid === uid
+                : saved.collector === uid;
+    if (!mine) return null;
+    if (t === "customers") return nameOnly(saved);
+  }
+  if (role === "cashier" && ((t === "funds" && saved.id === "drawer") || (t === "events" && saved.uid !== uid)))
+    return null;
+  const row = structuredClone(saved);
+  if (t === "events") delete row.fingerprint;
+  // A full book has a thousand used numbers, so only the skipped ones are sent.
+  if (t === "books" && compact) {
+    row.gaps = unusedSlips(row);
+    delete row.used;
+  }
+  if (role !== "owner") {
+    if (t === "customers") {
+      row.hasPhone = !!row.phone;
+      delete row.phone;
+    }
+    if (t === "days" && role === "cashier") hideExpected(row);
+    if (t === "events" && row.p) delete row.p.phone;
+  }
+  return row;
+}
 // What each role may see. The server sends only this, and the demo shows the same.
-export async function viewFor(db, { role, uid, device }) {
+// Apps from before the short books ask with compact: false.
+export async function viewFor(db, actor, { compact = true } = {}) {
   const data = emptyData();
   for (const t of allTables) {
-    if (["refs", "evidence", "messages"].includes(t)) continue;
-    // A cashier pays wages, so they choose a worker but do not see rates or dues.
-    if (t === "workers" && role === "cashier") {
-      for (const { id } of await db.all(t)) data.workers[id] = { id };
-      continue;
-    }
-    if (
-      role !== "owner" &&
-      ["reviews", "wages", "workers", "costs"].includes(t)
-    )
-      continue;
-    if (
-      role === "driver" &&
-      ![
-        "trips",
-        "receipts",
-        "books",
-        "funds",
-        "devices",
-        "members",
-        "events",
-        "customers",
-      ].includes(t)
-    )
-      continue;
+    // Asking for a table that nobody of this role sees would be wasted work.
+    if (neverSent.includes(t) || (actor.role === "driver" && !driverTables.includes(t))) continue;
     for (const saved of await db.all(t)) {
-        const row = structuredClone(saved);
-      if (role === "driver") {
-        const allowed =
-          t === "customers"
-            ? row.collector === uid || row.collectors?.includes(uid)
-            : t === "devices"
-              ? row.id === device
-              : ["funds", "members"].includes(t)
-                ? row.id === uid
-                : t === "trips"
-                  ? row.driver === uid
-                  : t === "events"
-                    ? row.uid === uid
-                    : row.collector === uid;
-        if (!allowed) continue;
-        if (t === "customers") {
-          data.customers[row.id] = { id: row.id, name: row.name };
-          continue;
-        }
-      }
-      if (
-        role === "cashier" &&
-        ((t === "funds" && row.id === "drawer") ||
-          (t === "events" && row.uid !== uid))
-      )
-        continue;
-      if (role !== "owner") {
-        if (t === "customers") {
-          row.hasPhone = !!row.phone;
-          delete row.phone;
-        }
-        if (t === "days" && role === "cashier") hideExpected(row);
-        if (t === "events") {
-          delete row.fingerprint;
-          if (row.p) delete row.p.phone;
-        }
-      }
-      data[t][row.id] = row;
+      const row = visibleRow(t, saved, actor, compact);
+      if (row) data[t][row.id] = row;
     }
   }
-  if (role === "driver") {
-    // The app hides the trips page until it knows the shop has reached that stage.
-    const { stage, printSize } = (await db.get("settings", "shop")) || {};
-    data.settings.shop = { id: "shop", stage, printSize };
-    for (const trip of Object.values(data.trips)) {
-      if (!trip.load) continue;
-      const load = await db.get("loads", trip.load);
-      // What the customer still owes is on the first item of the bill.
-      for (const row of new Set([load, await headOf(db, load)])) {
-        if (!row) continue;
-        data.loads[row.id] = Object.fromEntries(
-          [
-            "id",
-            "customer",
-            "site",
-            "material",
-            "quantity",
-            "unit",
-            "bill",
-            "due",
-            "total",
-            "day",
-            ...(row.part ? ["part", "line"] : []),
-          ].map((k) => [k, row[k]]),
-        );
-        const c = await db.get("customers", row.customer);
-        if (c) data.customers[c.id] = { id: c.id, name: c.name };
-      }
-    }
+  if (actor.role === "driver") {
+    data.settings.shop ||= { id: "shop" };
+    for (const trip of Object.values(data.trips)) await addTripLoad(db, data, trip);
   }
   return data;
+}
+async function addTripLoad(db, data, trip) {
+  const load = trip.load && (await db.get("loads", trip.load));
+  if (!load) return;
+  // What the customer still owes is on the first item of the bill.
+  for (const row of new Set([load, await headOf(db, load)])) {
+    data.loads[row.id] = tripLoad(row);
+    const c = await db.get("customers", row.customer);
+    if (c) data.customers[c.id] = nameOnly(c);
+  }
+}
+// Only what has changed since a phone last asked. "rows" are the saved rows that changed since then.
+// Adding this to what the phone has gives the same as viewFor.
+export async function changesFor(db, actor, rows) {
+  const data = {},
+    gone = [],
+    put = (t, row) => ((data[t] ||= {})[row.id] = row);
+  let trips;
+  // Is this load, or an item of the bill it heads, on one of the driver's trips?
+  const carried = async (lines) => {
+    trips ||= new Set((await db.where("trips", "driver", actor.uid)).map((x) => x.load).filter(Boolean));
+    return lines.some((l) => trips.has(l.id));
+  };
+  for (const { t, body } of rows) {
+    const row = visibleRow(t, body, actor, true);
+    if (row) put(t, row);
+    if (actor.role !== "driver") continue;
+    if (t === "trips" && row) {
+      const found = { loads: {}, customers: {} };
+      await addTripLoad(db, found, row);
+      for (const kind of ["loads", "customers"]) for (const x of Object.values(found[kind])) put(kind, x);
+    }
+    if (t === "loads") {
+      const bill = body.part ? [body] : (await db.where("loads", "bill", body.bill)).filter((l) => l.id === body.id || l.part === body.id);
+      if (await carried(bill)) put("loads", tripLoad(body));
+    }
+    if (t === "customers" && !row) {
+      if (await carried(await db.where("loads", "customer", body.id))) put(t, nameOnly(body));
+      else if (body.former?.includes(actor.uid)) gone.push([t, body.id]);
+    }
+  }
+  return { data, gone };
 }
 export function assert(ok, message) {
   if (!ok) throw new Error(message);
@@ -776,6 +797,10 @@ export async function post(db, e, actor, now = Date.now()) {
         lang: p.lang ? option(p.lang, languages) : previous?.lang || languages[0],
         // The form does not ask for a collector, so an edit keeps the one who has the account.
         collector: p.collector ? name(p.collector) : previous?.collector || "",
+        // The phone of the earlier collector has to forget this customer.
+        ...(p.collector && previous?.collector && {
+          former: [...new Set([...(previous.former || []), previous.collector])],
+        }),
       });
       break;
     }
@@ -1325,9 +1350,7 @@ export async function post(db, e, actor, now = Date.now()) {
         (x) => x.active && x.expected !== false && !signedOff(x, day),
       );
       const gaps = [];
-      for (const b of await db.all("books"))
-        for (let n = b.start; n <= b.last; n++)
-          if (!b.used[n]) gaps.push(b.id + "-" + n);
+      for (const b of await db.all("books")) gaps.push(...unusedSlips(b).map((n) => b.id + "-" + n));
       const expected = (await drawer()) - (await laterCash(db, day));
       assert(
         !(devices.length || gaps.length) ||

@@ -6,10 +6,12 @@ import {
   memoryStore,
   post,
   saleTotal,
+  slipUsed,
   viewFor,
 } from "../functions/ledger.js";
 import { practiceData, practiceActors, sampleVersion } from "./practice.js";
 import { deliveryFor } from "./bills.js";
+import { mergeView } from "./sync.js";
 // The public demo never connects to a shop, whatever settings were present when it was built.
 export const sharedSite = import.meta.env.MODE !== "demo" && Boolean(import.meta.env.VITE_SUPABASE_URL || import.meta.env.VITE_FIREBASE_PROJECT_ID);
 export const live = sharedSite && location.hash !== "#practice";
@@ -322,7 +324,7 @@ function localCheck(data, queue, e) {
         b.collector !== e.uid ||
         serial < b.start ||
         serial > b.end ||
-        b.used[serial] ||
+        slipUsed(b, serial) ||
         queue.some(
           (x) => x.p.book === p.book && slips(x).includes(serial) && x.state !== "rejected",
         )
@@ -444,12 +446,13 @@ export async function sync() {
   await lock(k, async () => {
     try {
       let value = await io(k);
-      const getView = () =>
-        call("workspace", { shop: a.shop, device: a.device });
-      if (!value) {
-        const updated = Date.now();
-        value = { ...(await getView()), queue: [], updated };
-      }
+      // The stamp says how much this phone already has, so the answer holds only what is new.
+      const getView = async () => {
+        const updated = Date.now(),
+          answer = await call("workspace", { shop: a.shop, device: a.device, stamp: value?.stamp ?? null });
+        return { ...mergeView(value, answer), updated };
+      };
+      if (!value) value = { ...(await getView()), queue: [] };
       for (const event of value.queue.slice()) {
         if (event.state === "rejected") continue;
         try {
@@ -475,11 +478,10 @@ export async function sync() {
         }
       }
       // The records are as new as the moment they were asked for, not the moment they arrived.
-      const updated = Date.now(),
-        view = await getView();
+      const view = await getView();
       if (session && key(session) === k) session = view.actor;
       lastError = "";
-      await save({ ...value, ...view, revoked: false, updated });
+      await save({ ...value, ...view, revoked: false });
     } catch (e) {
       if (!session || key(session) !== k) return;
       lastError = e.message;

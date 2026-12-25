@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ClipboardCheck, Download, FileUp } from "lucide-react";
-import { businessDay, signedOff } from "../functions/ledger.js";
+import { businessDay, signedOff, unusedSlips } from "../functions/ledger.js";
 import { closingDay } from "./bills.js";
 import { Modal, rupees } from "./Entry.jsx";
 import { submit } from "./store.js";
@@ -10,14 +10,7 @@ export function Reconcile({ data, actor, t, ta, queue }) {
     d = data.days[day] || {},
     counted = d.counted != null;
   const entries = (t) => Object.values(data[t] || {}),
-    gap = entries("books").flatMap((b) =>
-      Array.from(
-        { length: Math.max(0, b.last - b.start + 1) },
-        (_, i) => b.start + i,
-      )
-        .filter((n) => !b.used[n])
-        .map((n) => b.id + "-" + n),
-    );
+    gap = entries("books").flatMap((b) => unusedSlips(b).map((n) => b.id + "-" + n));
   const devices = entries("devices").filter(
       (v) => v.active && v.expected !== false && !signedOff(v, day),
     ),

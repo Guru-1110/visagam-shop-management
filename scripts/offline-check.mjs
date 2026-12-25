@@ -63,6 +63,38 @@ const checks = {
     await overview(p.page).waitFor();
     assert.deepEqual(p.errors, []);
   },
+  "a phone that is not looked at asks for nothing, and asks at once when it is opened again": async () => {
+    const p = await phone("pocket", { clock: true }),
+      asked = () => shop.seen.filter((x) => x.device === p.who.device && x.method === "workspace");
+    const look = (hidden) =>
+      p.page.evaluate((hidden) => {
+        Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, hidden);
+    const pass = async (minutes) => {
+      for (let i = 0; i < minutes; i++) {
+        await p.page.clock.runFor(60000);
+        await new Promise((ok) => setTimeout(ok, 150));
+      }
+    };
+    const until = async (n, what) => {
+      for (let i = 0; i < 60 && asked().length < n; i++) await new Promise((ok) => setTimeout(ok, 100));
+      assert(asked().length >= n, what);
+    };
+    await new Promise((ok) => setTimeout(ok, 500));
+    const first = asked().length;
+    await pass(2);
+    await until(first + 2, "an open page asks every minute");
+    // After the first answer, only what changed is sent.
+    assert(asked().at(-1).bytes < 1500, asked().at(-1).bytes + " bytes");
+    await look(true);
+    const before = asked().length;
+    await pass(5);
+    assert.equal(asked().length, before, "nothing is asked while the phone is in a pocket");
+    await look(false);
+    await until(before + 1, "it asks at once");
+    assert.deepEqual(p.errors, []);
+  },
   "the signal returns before the sign-in can be renewed: the ledger stays open": async () => {
     const p = await phone("slow", { clock: true });
     await p.ctx.setOffline(true);

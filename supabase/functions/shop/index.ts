@@ -3,8 +3,10 @@ import {
   name,
   post,
   businessDay,
+  changesFor,
   sameName,
   viewFor,
+  viewVersion,
 } from "../_shared/ledger.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, {
@@ -86,7 +88,24 @@ Deno.serve(async (req) => {
           throw Error("Invalid entry or unsupported SMS request");
         out = await post(db, p.event, actor);
       } else if (method === "workspace") {
-        out = { actor, data: await viewFor(db, actor) };
+        // Older apps send no stamp and always get everything.
+        if (!("stamp" in p))
+          out = { actor, data: await viewFor(db, actor, { compact: false }) };
+        else {
+          // The stamp names this database, what this role may see, and the last change sent.
+          const [now] =
+            await tx`select (select id from visagam.epoch) as epoch, (select coalesce(max(rev),0) from visagam.records where shop=${shop})::text as rev`;
+          const known = [now.epoch, viewVersion, actor.role].join(":") + ":",
+            since = String(p.stamp).startsWith(known)
+              ? String(p.stamp).slice(known.length)
+              : "";
+          if (/^\d{1,18}$/.test(since) && BigInt(since) <= BigInt(now.rev)) {
+            const rows =
+              await tx`select category as t, body from visagam.records where shop=${shop} and rev > ${since}::bigint order by rev`;
+            out = { actor, changes: await changesFor(db, actor, rows) };
+          } else out = { actor, data: await viewFor(db, actor) };
+          out.stamp = known + now.rev;
+        }
       } else if (method === "backup") {
         if (actor.role !== "owner") deny();
         out = await tx`select shop, category, id, body from visagam.records
@@ -173,8 +192,9 @@ Deno.serve(async (req) => {
           });
         out = { id };
       } else deny();
-      for (const { t, id, body } of changed.values())
-        await tx`insert into visagam.records (shop,category,id,body) values (${shop},${t},${id},${tx.json(body)}) on conflict (shop,category,id) do update set body=excluded.body`;
+      // Everything is saved in one step. A row that stays the same is not sent to the phones again.
+      if (changed.size)
+        await tx`insert into visagam.records as saved (shop,category,id,body) select ${shop}, x.t, x.id, x.body from jsonb_to_recordset(${tx.json([...changed.values()])}::jsonb) as x(t text, id text, body jsonb) on conflict (shop,category,id) do update set body=excluded.body where saved.body is distinct from excluded.body`;
       return out;
     });
     return Response.json(result, { headers });

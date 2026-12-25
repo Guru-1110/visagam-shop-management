@@ -41,7 +41,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { businessDay, collectedOn, isOldBalance, roles, salesOn } from "../functions/ledger.js";
+import { businessDay, collectedOn, isOldBalance, roles, salesOn, unusedSlips } from "../functions/ledger.js";
 import {
   snapshot,
   subscribe,
@@ -682,10 +682,7 @@ function columns(table, data, ta) {
       [
         "Missing",
         "விடுபட்டது",
-        (r) =>
-          Array.from({ length: r.last - r.start + 1 }, (_, i) => r.start + i)
-            .filter((n) => !r.used[n])
-            .join(", ") || "—",
+        (r) => unusedSlips(r).join(", ") || "—",
       ],
     ],
     days: [
@@ -1117,10 +1114,14 @@ export default function App() {
     const change = () => O(navigator.onLine);
     window.addEventListener("online", change);
     window.addEventListener("offline", change);
-    const timer = setInterval(sync, 60000);
+    // A phone that is not looked at asks for nothing. It asks at once when it is opened again.
+    const look = () => !document.hidden && void sync();
+    const timer = setInterval(look, 60000);
+    document.addEventListener("visibilitychange", look);
     return () => {
       unsub();
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", look);
       window.removeEventListener("online", change);
       window.removeEventListener("offline", change);
     };
@@ -1233,9 +1234,12 @@ export default function App() {
         : table === "loads"
           ? billsOf(data)
           : Object.values(data[table] || {});
+  // Newest first. Rows without a time keep the order they were saved in.
+  const madeAt = (x) => x.at ?? x.seq ?? (x.day ? Date.parse(x.day) : 0);
   const filtered = values
     .slice()
     .reverse()
+    .sort((a, b) => (b.day || "").localeCompare(a.day || "") || madeAt(b) - madeAt(a))
     .filter(
       (row) =>
         !q ||

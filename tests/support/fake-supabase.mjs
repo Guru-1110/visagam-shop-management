@@ -23,6 +23,9 @@ registerHooks({
 
 const json = (value) => JSON.parse(JSON.stringify(value));
 let records = new Map(),
+  // The database counts every change, as 003_small_syncs.sql does.
+  rev = 0,
+  epoch = randomUUID(),
   turn = Promise.resolve();
 const id = (...parts) => JSON.stringify(parts);
 function transaction() {
@@ -45,9 +48,17 @@ function transaction() {
     if (text.endsWith("where shop=? and category=?"))
       return json(rows.filter((r) => r.category === v[1]));
     if (text.endsWith("where shop=? order by category, id")) return json(rows);
-    if (text.startsWith("insert into visagam.records")) {
-      const [shop, category, key, body] = v;
-      draft.set(id(shop, category, key), { shop, category, id: key, body });
+    if (text.startsWith("select (select id from visagam.epoch)"))
+      return [{ epoch, rev: String(Math.max(0, ...rows.map((r) => r.rev))) }];
+    if (text.endsWith("where shop=? and rev > ?::bigint order by rev"))
+      return json(rows.filter((r) => r.rev > Number(v[1])).sort((a, b) => a.rev - b.rev).map((r) => ({ t: r.category, body: r.body })));
+    if (text.startsWith("insert into visagam.records as saved")) {
+      const [shop, changed] = v;
+      for (const { t, id: key, body } of changed) {
+        const place = id(shop, t, key);
+        if (JSON.stringify(draft.get(place)?.body) !== JSON.stringify(body))
+          draft.set(place, { shop, category: t, id: key, body, rev: ++rev });
+      }
       return [];
     }
     throw Error("The fake database does not know this query: " + text);
@@ -153,8 +164,9 @@ export async function fakeSupabase({ port = 0 } = {}) {
         }),
       );
       const { method, payload } = JSON.parse(body);
-      seen.push({ method, status: answer.status, event: payload.event });
-      res.writeHead(answer.status, headers).end(await answer.text());
+      const text = await answer.text();
+      seen.push({ method, status: answer.status, event: payload.event, device: payload.device, bytes: body.length + text.length });
+      res.writeHead(answer.status, headers).end(text);
       return;
     }
     const [status, value] = await route(req, url, body);
@@ -181,7 +193,10 @@ export async function fakeSupabase({ port = 0 } = {}) {
         category,
         id: key,
         body: { ...body, id: key },
+        rev: ++rev,
       }),
+    // The backup was put back into another database.
+    restored: () => (epoch = randomUUID()),
     addUser(email, member, device) {
       const user = { id: randomUUID(), email, password: "practice-only" };
       users.set(email, user);
@@ -201,15 +216,15 @@ export async function fakeSupabase({ port = 0 } = {}) {
       renewals.forEach((r, token) => r.user.id === uid && renewals.delete(token)),
     async call(who, method, payload = {}, { signedIn = true } = {}) {
       const token = signedIn ? session({ id: who.uid }).access_token : "";
+      const asked = JSON.stringify({ method, payload: { shop: "visagam", device: who.device, ...payload } });
       const answer = await fetch(url + "/functions/v1/shop", {
-        method: "POST",
-        headers: token ? { Authorization: "Bearer " + token } : {},
-        body: JSON.stringify({
-          method,
-          payload: { shop: "visagam", device: who.device, ...payload },
+          method: "POST",
+          headers: token ? { Authorization: "Bearer " + token } : {},
+          body: asked,
         }),
-      });
-      return { status: answer.status, body: await answer.json() };
+        text = await answer.text();
+      // Both ways, without the compression that the internet adds.
+      return { status: answer.status, body: JSON.parse(text), bytes: Buffer.byteLength(asked) + Buffer.byteLength(text) };
     },
     async post(who, type, p = {}, extra = {}) {
       const event = {
