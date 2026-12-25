@@ -7,6 +7,9 @@ const roleNames = {
 };
 const code = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
   isCode = (id) => new RegExp(`^${code}$`, "i").test(id);
+// The app gives a load a long code when nobody types a number for it. The end is enough to tell
+// two loads apart, and the lists for choosing a load show the same letters.
+export const loadName = (id) => (isCode(id.replace(/^L-/, "")) ? "L-" + id.slice(-6).toUpperCase() : id);
 export const roleName = (role, ta) => roleNames[role]?.[ta ? 1 : 0] || role;
 export function personName(data, id, ta) {
   if (!id) return "—";

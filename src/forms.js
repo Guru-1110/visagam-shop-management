@@ -1,7 +1,7 @@
 import { closedDifference, deliveryStop, isOldBalance, languages, printSizes } from "../functions/ledger.js";
 import { billMoney, billsOf, deliveryFor, waitingFor } from "./bills.js";
 import { say } from "./messages.js";
-import { deviceName, personName, withNames } from "./names.js";
+import { deviceName, loadName, personName, withNames } from "./names.js";
 // Labels are shared by the forms, tables and receipt print view.
 export const labels = {
   displayName: ["Customer name", "வாடிக்கையாளர் பெயர்"],
@@ -643,7 +643,7 @@ export function choices(source, data, a, p = {}, ta = false) {
     return loads
       .filter(x => !p.customer || x.customer === p.customer)
       .map(x => [x.id, [x.bill, data.customers[x.customer]?.name || x.customer,
-        x.material, x.site, x.id.slice(-6),
+        x.material, x.site, loadName(x.id),
         source === "loads" && say(deliveryStop(deliveryFor(data, x)), ta),
       ].filter(Boolean).join(" · ")]);
   }

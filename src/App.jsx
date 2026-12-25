@@ -71,7 +71,7 @@ import {
 import { forms, optionsTa, refill } from "./forms.js";
 import { nameReasons, say, sayError } from "./messages.js";
 import { plainValidity } from "./validity.js";
-import { dateLabel, deviceName, personName, roleName, withNames } from "./names.js";
+import { dateLabel, deviceName, loadName, personName, roleName, withNames } from "./names.js";
 import { Badge, Entry, Modal, rupees } from "./Entry.jsx";
 import { PrintBill, PrintReceipt, PrintSlip, PrintStatement, SavedPanel } from "./Paper.jsx";
 import { ExportLists, ImportCustomers } from "./Lists.jsx";
@@ -497,7 +497,7 @@ function columns(table, data, ta) {
         (r) =>
           r.bill +
           " · " +
-          (r.lines.length > 1 ? r.lines.length + (ta ? " பொருட்கள்" : " items") : r.id),
+          (r.lines.length > 1 ? r.lines.length + (ta ? " பொருட்கள்" : " items") : loadName(r.id)),
       ],
       [
         "Customer",
@@ -1380,7 +1380,7 @@ export default function App() {
                   : data.settings.shop?.scope || "Pilot"}{" "}
                 <span>·</span> {live ? t("Sayalkudi shop", "சாயல்குடி கடை") : t("Demo shop", "மாதிரி கடை")}
                 {sharedSite && <button className="text-btn" onClick={() => location.assign(live ? "/?mode=demo#practice" : "/")}>
-                  {live ? t("Practice", "பயிற்சி") : t("Back to shop", "கடைக்கு திரும்பு")}
+                  {live ? t("Try with sample data", "மாதிரித் தரவுடன் பழகு") : t("Back to shop", "கடைக்கு திரும்பு")}
                 </button>}
               </p>
             </div>
