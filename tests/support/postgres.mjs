@@ -108,8 +108,15 @@ export async function realShop({ copies = 3, base } = {}) {
             stdio: ["ignore", "ignore", "inherit", "ipc"],
           });
           child.once("message", ok);
-          child.once("exit", () => no(Error("A server copy stopped")));
-          closing.unshift(async () => child.connected && child.disconnect());
+          let done = false;
+          child.once("exit", (code, signal) => {
+            if (!done) console.log(`      a server copy stopped by itself: ${signal || code}`);
+            no(Error("A server copy stopped"));
+          });
+          closing.unshift(async () => {
+            done = true;
+            if (child.connected) child.disconnect();
+          });
         }),
       ),
     );

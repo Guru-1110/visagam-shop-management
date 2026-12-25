@@ -17,7 +17,7 @@ It replaces loose notes for daily work: bills, customer dues, cash and UPI payme
 
 ## Try it
 
-You need Node 22.15 or newer.
+You need Node 22.15 or newer. On Windows, use Node 24.16 or newer: version 24.15 has a fault that can stop a program without a message, which makes a test fail by chance.
 
 ```sh
 npm ci
@@ -52,13 +52,14 @@ It fits in the free plans of Supabase and Cloudflare Pages.
 npm test                 # rules, roles, server function, messages, backup
 npm run check:practice   # and offline, entries, print, bills, dues, owner, demo
 npm run check:postgres   # the server and SQL files on a real PostgreSQL
+npm run check:release    # the production files, before they are uploaded
 ```
 
 The `check:` commands open the app in Chrome. Set `CHROMIUM_PATH` to Chrome if Playwright's own browser is not installed. They use made-up data and never contact a live shop.
 
 `check:postgres` needs `npm install --no-save postgres@3.4.7` and one of these: `PG_BIN`, the `bin` folder of PostgreSQL 17, or `VISAGAM_TEST_DB`, a test server on the same computer. It sends one entry 50 times at once, lets two phones save together, tries every action as every role, and restores a backup.
 
-GitHub runs all of these for every push.
+GitHub runs all of these for every push, except `check:release`, which needs the shop's settings.
 
 ## Not tested yet
 

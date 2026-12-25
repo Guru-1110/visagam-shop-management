@@ -252,7 +252,8 @@ const checks = {
     await page.locator(".credit-today").getByText("Tamil credit").waitFor();
     for (const at of [".to-verify", ".credit-today"]) {
       // Names of customers and receipt books, also from the checks that run at the same time.
-      const names = [...Object.keys(shop.table("customers")), ...Object.keys(shop.table("books")).map((x) => x + "-\\d+"), "VB-\\d+"];
+      // Someone without a name is shown by the first letters of their code, like "abcd".
+      const names = [...Object.keys(shop.table("members")).map((x) => x.slice(0, 4)), ...Object.keys(shop.table("customers")), ...Object.keys(shop.table("books")).map((x) => x + "-\\d+"), "VB-\\d+"];
       const words = (await page.locator(at).innerText()).replace(new RegExp(names.join("|"), "gi"), "");
       assert(!/[A-Za-z]{3}/.test(words), words);
     }

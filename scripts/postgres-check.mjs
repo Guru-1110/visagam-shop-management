@@ -105,7 +105,9 @@ const checks = {
       await tx`select pg_advisory_xact_lock(hashtextextended('visagam', 0))`;
       cut = s.call(owner, "submitEvent", { event });
       for (let i = 0; i < 100; i++) {
-        const waiting = await tx`select pid from pg_locks where locktype = 'advisory' and not granted`;
+        // Only in this check's own database: the others run at the same time on the same server.
+        const waiting = await tx`select pid from pg_locks where locktype = 'advisory' and not granted
+          and database = (select oid from pg_database where datname = current_database())`;
         if (waiting.length) {
           await tx`select pg_terminate_backend(${waiting[0].pid})`;
           break;

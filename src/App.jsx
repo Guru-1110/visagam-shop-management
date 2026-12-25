@@ -65,6 +65,7 @@ import {
   billsOf,
   billStatus,
   daysNotClosed,
+  recentBills,
   unverified,
   waitingBills,
 } from "./bills.js";
@@ -400,10 +401,7 @@ function Dashboard({ data, ta, t, go, act, actor }) {
         </div>
         <Register
           table="loads"
-          rows={billsOf(data)
-            .reverse()
-            .sort((a, b) => b.day.localeCompare(a.day))
-            .slice(0, 5)}
+          rows={recentBills(data)}
           data={data}
           t={t}
           ta={ta}

@@ -7,6 +7,7 @@ import {
   creditFor,
   deliveryState,
   holdsDelivery,
+  isOldBalance,
   jcbWork,
   openDays,
   saleTotal,
@@ -33,6 +34,13 @@ export function billsOf(data) {
   }
   return [...bills.values()].map(billRow);
 }
+// The newest bills for the home page. Old dues that were typed in or imported are not new bills.
+export const recentBills = (data, count = 5) =>
+  billsOf(data)
+    .filter((b) => !isOldBalance(b))
+    .reverse()
+    .sort((a, b) => b.day.localeCompare(a.day) || (b.at || 0) - (a.at || 0))
+    .slice(0, count);
 // The state of the whole bill, asked with the bill or with any of its items.
 export function billStatus(data, load) {
   const bill = load.lines ? load : billOf(data, load);

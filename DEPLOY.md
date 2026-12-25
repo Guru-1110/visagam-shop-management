@@ -16,8 +16,9 @@ cd "D:\Visagam Building Materials"
 
 ## 0. Get ready
 
-1. On **every** phone and computer, open the app with internet and wait until the line "device entries awaiting sync or review" is gone.
-2. In PowerShell:
+1. In PowerShell, `node -v` must show **v24.16.0 or newer**. If it is older, install the newest version 24 from https://nodejs.org. Version 24.15.0 has a fault on Windows that can stop a command without a message.
+2. On **every** phone and computer, open the app with internet and wait until the line "device entries awaiting sync or review" is gone.
+3. In PowerShell:
 
 ```powershell
 npm ci

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { collectedOn, salesOn } from "../functions/ledger.js";
-import { creditGivenOn } from "../src/bills.js";
+import { creditGivenOn, recentBills } from "../src/bills.js";
 import { csvText, exportList, readImport, template } from "../src/csv.js";
 import { dues } from "../src/reminders.js";
 import { statementOf } from "../src/statement.js";
@@ -126,4 +126,18 @@ test("the four lists have every row, exact rupees, and are safe to open in Excel
   // Every heading is in Tamil too.
   for (const kind of ["customers", "bills", "payments", "dues"])
     assert(!/[A-Za-z]{4}/.test(exportList(kind, s.data, dayOf(1), true)[0].join()), kind);
+});
+
+test("the home page shows the newest real bills, not old dues that were typed in today", async () => {
+  const s = await shop();
+  await s.bill(1, { customer: "Regular", payLater: true, load: "FIRST" });
+  await s.bill(1, { customer: "Regular", payLater: true, load: "SECOND" });
+  await s.run("importCustomers", {
+    rows: Array.from({ length: 6 }, (_, i) => ({ customer: "Listed " + i, phone: "", limit: null, due: 500, dueDate: dayOf(1), bill: "OLD-" + i, lang: "Tamil" })),
+  });
+  await s.run("opening", { kind: "Customer due", ref: "OLD-X", subject: "Regular", amount: 50000, dueDate: dayOf(1), ownerSign: "x", accountant: "y" });
+  assert.deepEqual(recentBills(s.data).map((b) => b.id), ["SECOND", "FIRST"]);
+  s.goTo(2);
+  await s.bill(1, { customer: "Regular", payLater: true, load: "A-NEXT-DAY" });
+  assert.deepEqual(recentBills(s.data).map((b) => b.id), ["A-NEXT-DAY", "SECOND", "FIRST"]);
 });
