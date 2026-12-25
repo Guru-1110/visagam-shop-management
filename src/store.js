@@ -447,8 +447,8 @@ export async function sync() {
       const getView = () =>
         call("workspace", { shop: a.shop, device: a.device });
       if (!value) {
-        const view = await getView();
-        value = { ...view, queue: [], updated: Date.now() };
+        const updated = Date.now();
+        value = { ...(await getView()), queue: [], updated };
       }
       for (const event of value.queue.slice()) {
         if (event.state === "rejected") continue;
@@ -474,10 +474,12 @@ export async function sync() {
           await save(value);
         }
       }
-      const view = await getView();
+      // The records are as new as the moment they were asked for, not the moment they arrived.
+      const updated = Date.now(),
+        view = await getView();
       if (session && key(session) === k) session = view.actor;
       lastError = "";
-      await save({ ...value, ...view, revoked: false, updated: Date.now() });
+      await save({ ...value, ...view, revoked: false, updated });
     } catch (e) {
       if (!session || key(session) !== k) return;
       lastError = e.message;
@@ -496,12 +498,9 @@ export async function sync() {
     }
   });
 }
-// Gets the newest records. False when the shop could not be reached, so they may be old.
-export async function refresh() {
-  const asked = Date.now();
-  await Promise.race([sync(), new Promise((ok) => setTimeout(ok, 8000))]);
-  return navigator.onLine && (!live || cache?.updated >= asked);
-}
+// Gets the newest records. A weak signal gets some time, but not for ever.
+export const refresh = () =>
+  Promise.race([sync(), new Promise((ok) => setTimeout(ok, 20000))]);
 export async function changeAccess(payload) {
   const { call } = await firebaseClient();
   await call("staffAccess", {

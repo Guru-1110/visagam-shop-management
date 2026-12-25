@@ -252,8 +252,9 @@ const checks = {
     await o.go("Sales & bills");
     await o.tab("Customers");
     await o.details("Three items");
-    const statement = await o.dialog.locator(".print-bill").innerText();
-    for (const text of ["Sand · 2 unit", "Cement · 5 bag", "Red bricks · 250 piece", "Due ₹3,200"]) assert(statement.includes(text), text + " in " + statement);
+    const statement = await o.dialog.locator(".paper").innerText();
+    for (const text of ["Sand · 2 unit", "Cement · 5 bag", "Red bricks · 250 piece", "+₹6,200", "−₹1,000", "−₹2,000"]) assert(statement.includes(text), text + " in " + statement);
+    assert.match(statement, /Balance due\s+₹3,200/);
     assert.equal(statement.split(loads[0].bill).length, 2, "the bill is listed once");
     assert.deepEqual([...c.errors, ...o.errors], []);
   },

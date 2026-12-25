@@ -74,8 +74,8 @@ import { forms, optionsTa, refill } from "./forms.js";
 import { nameReasons, say } from "./messages.js";
 import { dateLabel, deviceName, personName, roleName, withNames } from "./names.js";
 import { Badge, Entry, Modal, rupees } from "./Entry.jsx";
-import { PrintBill, PrintReceipt, PrintSlip, SavedPanel } from "./Paper.jsx";
-import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
+import { PrintBill, PrintReceipt, PrintSlip, PrintStatement, SavedPanel } from "./Paper.jsx";
+import { Reconcile, OpeningImport } from "./Reconcile.jsx";
 import { Approval, CreditToday, ToVerify, UnverifiedList } from "./Approval.jsx";
 import { Dues, Message, maySend } from "./Dues.jsx";
 import { openedBefore } from "./reminders.js";
@@ -1586,7 +1586,7 @@ export default function App() {
             onClose={() => A(null)}
           />
         ) : modal.id === "statement" ? (
-          <Statement row={modal.row} {...{ data, actor, act, t, ta }} onClose={() => A(null)} />
+          <PrintStatement row={modal.row} {...{ data, queue, actor, act, ta }} onClose={() => A(null)} />
         ) : modal.id === "message" ? (
           <Message ask={modal.ask} {...{ data, updated: state.cache.updated, online, t, ta, act }} onClose={() => A(null)} />
         ) : modal.id === "slip" ? (

@@ -64,6 +64,19 @@ await post("sale", {
   digital: 390000, digitalMode: "UPI", bankRef: "UPI-1", book: "PR", digitalSerial: ++serial,
 });
 
+// A customer with an old balance, a bill, cash, and UPI money that is not verified.
+await setup("customer", { customer: "Statement buyer", limit: 10 ** 11, phone: "9000000000" });
+await post("opening", {
+  kind: "Customer due", ref: "OLD-ST", subject: "Statement buyer", amount: 100000, dueDate: day(3), ownerSign: "x", accountant: "y",
+});
+await post("sale", {
+  bill: "VB-ST", load: "VB-ST", customer: "Statement buyer", site: "North Street", payLater: true,
+  material: items[1][0], unit: "bag", rate: 39000, quantity: 100000, dueDate: day(7), ...paid(500000),
+});
+await post("receipt", {
+  customer: "Statement buyer", mode: "UPI", amount: 200050, bankRef: "7788", book: "PR", serial: ++serial, target: "VB-ST",
+});
+
 // Notes each print instead of opening Chrome's print window.
 const watchPrints = (page) =>
   page.evaluate(() => {
@@ -186,7 +199,35 @@ const allSizes = (lang) => async () => {
   }
   assert.deepEqual(p.errors, []);
 };
+const statements = (lang) => async () => {
+  const p = await printer("statement-" + lang, "owner", lang === "ta"),
+    ta = lang === "ta";
+  await p.menu(1);
+  await p.tab(ta ? "வாடிக்கையாளர்கள்" : "Customers");
+  await p.open("Statement buyer");
+  for (const size of sizes) {
+    const { text } = await p.pdf(`statement-${tag(size)}-${lang}`, size),
+      flat = text.replace(/\s+/g, " ");
+    // Each line has its amount and the balance after it.
+    for (const part of [
+      ta ? "பழைய நிலுவை · OLD-ST" : "Old balance · OLD-ST", "+₹1,000 ₹1,000", "+₹39,000 ₹40,000", "−₹5,000 ₹35,000",
+      ta ? "யூபிஐ 7788 ₹2,000.50 · சரிபார்ப்பில் உள்ளது" : "UPI 7788 ₹2,000.50 · being verified",
+      ta ? "நிலுவை ₹35,000" : "Balance due ₹35,000",
+      ta ? "இன்னும் கழிக்கவில்லை₹2,000.50" : "not counted as paid₹2,000.50",
+    ])
+      assert(flat.includes(part), `${size}: ${part} is missing in ${flat}`);
+    assert(!/DUPLICATE|நகல்/.test(flat), "a statement has no duplicate mark");
+    if (ta) assert(!/[A-Za-z]{3}/.test(flat.replace(/Visagam Building Materials|Sample|Street|Bus|Stand|Road|Town|GSTIN \S+|Statement buyer|Portland.*?bag|OLD-ST|VB-ST/g, "")), flat);
+  }
+  // From a later date there is only the balance brought forward.
+  await p.dialog.locator(".statement-from input").fill(day(0));
+  assert.match((await p.dialog.locator(".paper").innerText()).replace(/\s+/g, " "), ta ? /முந்தைய நிலுவை[^]*₹0/ : /Balance before[^]*₹0/);
+  assert.equal(await p.page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  assert.deepEqual(p.errors, []);
+};
 const checks = {
+  "customer statement with a running balance, at 80 mm, 58 mm, A4 and A5 in English": statements("en"),
+  "customer statement with a running balance, at 80 mm, 58 mm, A4 and A5 in Tamil": statements("ta"),
   "bills and receipts at 80 mm, 58 mm, A4 and A5 in English": allSizes("en"),
   "bills and receipts at 80 mm, 58 mm, A4 and A5 in Tamil": allSizes("ta"),
   "marks: not verified, cancelled, and duplicate on every later print": async () => {

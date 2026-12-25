@@ -1361,6 +1361,18 @@ select {
 .row-actions button { min-height: 44px; }
 .credit-today .text-btn { padding: 0; font-size: 14px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
 .credit-today td small { display: block; }
+.paper-ledger { width: 100%; margin: 1.5mm 0; border-collapse: collapse; font: inherit; }
+.paper-ledger :is(th, td) { padding: 1mm; border: 0; border-bottom: 1px solid #000; background: none; color: #000; font: inherit; text-align: right; vertical-align: top; white-space: nowrap; }
+.paper-ledger :is(th, td):first-child { width: 60%; padding-left: 0; text-align: left; white-space: normal; }
+.paper-ledger :is(th, td):last-child { padding-right: 0; }
+.paper-ledger :is(th, td:last-child) { font-weight: 700; }
+.paper-ledger tr { break-inside: avoid; }
+:is(.paper-80, .paper-58) .paper-ledger :is(tr, tbody, thead) { display: flex; flex-wrap: wrap; justify-content: space-between; }
+:is(.paper-80, .paper-58) .paper-ledger { display: block; }
+:is(.paper-80, .paper-58) .paper-ledger tr { flex: 0 0 100%; border-bottom: 1px solid #000; padding: .6mm 0; }
+:is(.paper-80, .paper-58) .paper-ledger :is(th, td) { padding: 0; border: 0; width: auto; }
+:is(.paper-80, .paper-58) .paper-ledger :is(th, td):first-child { flex: 0 0 100%; }
+.statement-from { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; font-weight: 600; }
 .remind-note { margin: 0; padding: 10px 22px; font-size: 13px; }
 .dues-table td small { display: block; }
 .dues-table .send-whatsapp small { display: flex; }

@@ -135,6 +135,58 @@ const checks = {
     await o.row("Fresh dues").getByText("Reminder opened").waitFor();
     assert.deepEqual(o.errors, []);
   },
+  "a slow server: the message waits 10 seconds for the latest dues, then one tap opens WhatsApp at once": async () => {
+    await owes("Slow line", [[-3, 800]]);
+    const o = await ownerPhone("slow-owner"),
+      { page, dialog, ctx } = o;
+    await o.go("Dues");
+    await o.row("Slow line").getByText("₹800").waitFor();
+    await cash("Slow line", 300);
+    let answers = 0;
+    await ctx.route(shop.url + "/functions/**", async (route) => {
+      await new Promise((ok) => setTimeout(ok, 10000));
+      answers++;
+      await route.continue();
+    });
+    const asked = Date.now();
+    await o.ask(o.row("Slow line"));
+    assert(Date.now() - asked < 3000, "the preview does not wait for the server");
+    await dialog.getByText("Getting the latest dues…").waitFor();
+    assert.equal(await dialog.getByRole("link").count(), 0, "old dues cannot be sent by mistake");
+    assert(await dialog.getByRole("button", { name: "Please wait…" }).isDisabled());
+    const link = dialog.getByRole("link", { name: "Open WhatsApp" });
+    await link.waitFor({ timeout: 15000 });
+    assert(Date.now() - asked >= 10000 && answers > 0, "the server really took 10 seconds");
+    assert.match(await o.text(), /₹500 is past the due date/, "the payment is in the message");
+    assert.equal(await dialog.getByRole("alert").count(), 0);
+    // A normal link: the browser opens it from the tap itself, with no script in between.
+    assert.deepEqual(
+      [(await link.getAttribute("href")).slice(0, 27), await link.getAttribute("target"), await link.evaluate((a) => a.tagName)],
+      ["https://wa.me/919876500000?", "_blank", "A"],
+    );
+    const tapped = await link.evaluate((a) => {
+      const tap = new MouseEvent("click", { bubbles: true, cancelable: true });
+      a.addEventListener("click", (e) => (window.stopped = e.defaultPrevented), { once: true });
+      document.addEventListener("click", (e) => { window.stopped ||= e.defaultPrevented; e.preventDefault(); }, { once: true });
+      a.dispatchEvent(tap);
+      return window.stopped;
+    });
+    assert.equal(tapped, false, "nothing holds the link back");
+    // The server is still slow, and the window opens all the same.
+    assert.equal(await o.openChat(), "https://wa.me/919876500000");
+    assert.deepEqual(o.errors, []);
+  },
+  "a server that never answers: after 20 seconds the message can be sent with a warning": async () => {
+    await owes("Dead line", [[-3, 800]]);
+    const o = await ownerPhone("dead-owner"),
+      { dialog, ctx } = o;
+    await o.go("Dues");
+    await ctx.route(shop.url + "/functions/**", () => {});
+    await o.ask(o.row("Dead line"));
+    await dialog.getByRole("link", { name: "Open WhatsApp" }).waitFor({ timeout: 25000 });
+    await dialog.getByRole("alert").getByText("No connection to the shop.").waitFor();
+    assert.deepEqual(o.errors, []);
+  },
   "no signal: a warning with the time of the dues, and the record is sent later": async () => {
     await owes("No signal", [[-2, 900]]);
     const o = await ownerPhone("offline-owner"),
@@ -263,7 +315,7 @@ const checks = {
         [...p.querySelectorAll("button, b, small")].filter((x) => x.getBoundingClientRect().right > innerWidth).map((x) => x.textContent));
       assert.deepEqual(cut, []);
     }
-    const names = /Oldest|Some days|This day|Next day|Later|Promised|Fresh dues|No signal|No number|Needs number|Cancelled buyer/g;
+    const names = /Oldest|Some days|This day|Next day|Later|Promised|Fresh dues|No signal|No number|Needs number|Cancelled buyer|Slow line|Dead line/g;
     const english = (text) => text.replace(names, "").match(/[A-Za-z]{3,}/g);
     for (const part of [".remind-panel", ".dues-table"]) assert.equal(english(await page.locator(part).innerText()), null, part);
     await o.row("தமிழ் வாங்குபவர்").getByRole("button", { name: "வாட்ஸ்அப்பில் அனுப்பு" }).click();

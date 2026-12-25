@@ -1,10 +1,8 @@
 import React, { useState } from "react";
 import { ClipboardCheck, Download, FileUp } from "lucide-react";
 import { businessDay, signedOff } from "../functions/ledger.js";
-import { billsOf, closingDay } from "./bills.js";
+import { closingDay } from "./bills.js";
 import { Modal, rupees } from "./Entry.jsx";
-import { itemText } from "./forms.js";
-import { SendButton, maySend } from "./Dues.jsx";
 import { submit } from "./store.js";
 import { deviceName } from "./names.js";
 export function Reconcile({ data, actor, t, ta, queue }) {
@@ -88,71 +86,6 @@ export function Reconcile({ data, actor, t, ta, queue }) {
         ))}
       </dl>
     </section>
-  );
-}
-export function Statement({ row, data, actor, act, t, ta, onClose }) {
-  const customer = row.id;
-  const bills = billsOf(data).filter((x) => x.customer === customer);
-  const payments = Object.values(data.receipts).filter(
-    (x) => x.customer === customer,
-  );
-  const due = bills.reduce((n, l) => n + l.due, 0);
-  return (
-    <Modal
-      title={t("Customer statement", "வாடிக்கையாளர் கணக்கு")}
-      onClose={onClose}
-    >
-      <article className="print-bill">
-        <img
-          className="shop-logo"
-          src="/visagam-logo.png"
-          alt="Visagam Building Materials"
-        />
-        <h2>{data.customers[customer]?.name || customer}</h2>
-        {bills.map((l) => (
-          <div className="print-line" key={l.id}>
-            <span>
-              {l.bill} · {l.day}
-              {l.cancelled && " · " + t("Cancelled", "ரத்து")}
-              {l.lines.map((x) => (
-                <React.Fragment key={x.id}>
-                  <br />
-                  {itemText(x, ta)}
-                </React.Fragment>
-              ))}
-              <br />
-              {l.site} · {t("Due by", "கெடு")} {l.dueDate}
-            </span>
-            <span>
-              {rupees(l.total)}
-              <br />
-              {t("Due", "நிலுவை")} {rupees(l.due)}
-            </span>
-          </div>
-        ))}
-        {payments.map((p) => (
-          <div className="print-line" key={p.id}>
-            <span>
-              {p.day} · {p.book}-{p.serial}
-              {p.reversed && " · " + t("Reversed", "ரத்து")}
-            </span>
-            <b>{rupees(p.amount)}</b>
-          </div>
-        ))}
-        <div className="bill-total">
-          {t("Balance due", "மொத்த நிலுவை")}
-          <b>{rupees(due)}</b>
-        </div>
-      </article>
-      <div className="modal-foot">
-        {due > 0 && maySend(actor) && (
-          <SendButton {...{ act, t, ta }} ask={{ kind: "due", customer }} opened={data.customers[customer]?.reminded} />
-        )}
-        <button className="button primary" onClick={() => window.print()}>
-          {t("Print / Save PDF", "அச்சிடு / PDF சேமி")}
-        </button>
-      </div>
-    </Modal>
   );
 }
 export function OpeningImport({ t, onClose }) {

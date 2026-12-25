@@ -9,10 +9,11 @@ import {
 import { billOf, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { Modal, PaymentActions, PaymentMark, rupees } from "./Entry.jsx";
 import { SendButton, maySend } from "./Dues.jsx";
-import { optionsTa } from "./forms.js";
+import { itemText, optionsTa } from "./forms.js";
 import { say } from "./messages.js";
 import { cancelToTell } from "./reminders.js";
 import { personName } from "./names.js";
+import { statementOf } from "./statement.js";
 import { submit } from "./store.js";
 
 // Contact details come from the private settings file, so they stay out of git.
@@ -43,8 +44,9 @@ const printedBefore = (rows, queue, kind) =>
   );
 
 function PaperModal({ title, kind, rows, marks, queue, data, t, auto, tools, foot, onClose, children }) {
-  // A provisional slip is not a bill, so its prints are not counted.
-  const again = kind !== "slip" && printedBefore(rows, queue, kind),
+  // Only bills and receipts have an original. A slip or a statement can be printed again.
+  const counted = ["bill", "receipt"].includes(kind),
+    again = counted && printedBefore(rows, queue, kind),
     [size, setSize] = useState(() => {
       const chosen = data.settings.shop?.printSize;
       return printSizes.includes(chosen) ? chosen : printSizes[0];
@@ -68,7 +70,7 @@ function PaperModal({ title, kind, rows, marks, queue, data, t, auto, tools, foo
     flushSync(() => setCopy(again ? "duplicate" : "original"));
     // Note the print first, so closing the app cannot give a second "original". The note is
     // kept on this device; a slow connection must not hold up the paper.
-    if (kind !== "slip") await Promise.race([
+    if (counted) await Promise.race([
       submit("printed", { kind, ref: rows[0].id }, businessDay(), null, false).catch(() => {}),
       new Promise((ok) => setTimeout(ok, 1500)),
     ]);
@@ -81,7 +83,7 @@ function PaperModal({ title, kind, rows, marks, queue, data, t, auto, tools, foo
   useEffect(() => {
     const before = () => {
       // Printed from Chrome's own menu, so nothing was noted. Never call that an original.
-      if (!latest.current.copy && kind !== "slip") flushSync(() => setCopy("duplicate"));
+      if (!latest.current.copy && counted) flushSync(() => setCopy("duplicate"));
     };
     const after = () => {
       setCopy(null);
@@ -154,6 +156,7 @@ const when = (row, ta) =>
     ? ", " + format(row.at, ta, { hour: "numeric", minute: "2-digit" })
     : "");
 const add = (rows, field) => rows.reduce((n, x) => n + (x[field] || 0), 0);
+const rows = (data, table, customer) => Object.values(data[table]).filter((x) => x.customer === customer);
 
 // The items of a bill or a slip.
 function Items({ lines, t, ta }) {
@@ -343,6 +346,92 @@ export function PrintReceipt({ row, data, queue, actor, act, ta, auto, onClose, 
             rupees(row.available),
           ],
           [t("Collector", "வசூலித்தவர்"), personName(data, row.collector, ta), "text"],
+        ]}
+      />
+    </PaperModal>
+  );
+}
+
+// Every bill and payment of one customer, with the balance after each line.
+export function PrintStatement({ row, data, queue, actor, act, ta, onClose }) {
+  const t = (a, b) => (ta ? b : a),
+    [from, setFrom] = useState(""),
+    customer = data.customers[row.id] || row,
+    { lines, opening, balance, checking } = statementOf(data, row.id, from),
+    way = (r) => (ta ? optionsTa[r.mode] : r.mode) + (r.bankRef ? " " + r.bankRef : ""),
+    slip = (r) => `${t("Receipt", "ரசீது")} ${r.book}-${r.serial}`,
+    due = rows(data, "loads", row.id).reduce((n, l) => n + l.due, 0);
+  const words = {
+    old: (l) => `${t("Old balance", "பழைய நிலுவை")} · ${l.bill}`,
+    bill: (l) => `${t("Bill", "பில்")} ${l.bill} · ${l.loads.map((x) => itemText(x, ta)).join(", ")}`,
+    payment: (l) => `${t("Paid", "செலுத்தியது")} · ${way(l.receipt)} · ${slip(l.receipt)}`,
+    checking: (l) => `${way(l.receipt)} ${rupees(l.receipt.amount)} · ${t("being verified", "சரிபார்ப்பில் உள்ளது")} · ${slip(l.receipt)}`,
+    missing: (l) => `${way(l.receipt)} ${rupees(l.receipt.amount)} · ${l.receipt.notReceived ? t("not received", "வரவில்லை") : t("cancelled", "ரத்து")} · ${slip(l.receipt)}`,
+    reversed: (l) => `${slip(l.receipt)} · ${t("cancelled", "ரத்து")}`,
+    refund: (l) => `${t("Money given back", "திருப்பிக் கொடுத்த பணம்")} · ${slip(l.receipt)}`,
+    writeoff: (l) => `${t("Balance reduced by the shop", "கடை குறைத்த நிலுவை")} · ${l.bill}`,
+    cancelled: (l) => `${t("Bill", "பில்")} ${l.bill} · ${t("cancelled", "ரத்து")}`,
+  };
+  const signed = (n) => (n ? (n > 0 ? "+" : "−") + rupees(Math.abs(n)) : "—"),
+    left = (n) => (n < 0 ? "−" : "") + rupees(Math.abs(n));
+  return (
+    <PaperModal
+      {...{ data, queue, t, onClose }}
+      title={t("Customer statement", "வாடிக்கையாளர் கணக்கு")}
+      kind="statement"
+      rows={[]}
+      marks={[]}
+      tools={
+        <label className="statement-from">
+          <span>{t("From date · optional", "எந்த தேதி முதல் · விருப்பம்")}</span>
+          <input type="date" max={businessDay()} value={from} onChange={(e) => setFrom(e.target.value)} />
+        </label>
+      }
+      foot={
+        due > 0 && maySend(actor) && (
+          <SendButton {...{ act, t, ta }} ask={{ kind: "due", customer: row.id }} opened={customer.reminded} />
+        )
+      }
+    >
+      <h2>{t("Customer statement", "வாடிக்கையாளர் கணக்கு")}</h2>
+      <Facts
+        rows={[
+          [t("Customer", "வாடிக்கையாளர்"), customer.name || row.id, "text"],
+          [t("Date", "தேதி"), dateText(businessDay(), ta)],
+        ]}
+      />
+      <table className="paper-ledger">
+        <thead>
+          <tr>
+            <th>{t("Details", "விவரம்")}</th>
+            <th>{t("Amount", "தொகை")}</th>
+            <th>{t("Balance", "நிலுவை")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {from && (
+            <tr>
+              <td>{t("Balance before", "இதற்கு முந்தைய நிலுவை")} {dateText(from, ta)}</td>
+              <td>—</td>
+              <td>{left(opening)}</td>
+            </tr>
+          )}
+          {lines.map((l, i) => (
+            <tr key={i} className={l.change ? "" : "note"}>
+              <td><b className="whole">{dateText(l.day, ta)}</b> · {words[l.kind](l)}</td>
+              <td>{signed(l.change)}</td>
+              <td>{left(l.balance)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!lines.length && <p>{t("No entries.", "பதிவுகள் இல்லை.")}</p>}
+      <Facts
+        rows={[
+          balance < 0
+            ? [t("Advance with the shop", "கடையில் உள்ள முன்பணம்"), rupees(-balance), "strong"]
+            : [t("Balance due", "நிலுவை"), rupees(balance), "strong"],
+          checking > 0 && [t("Being verified, not counted as paid", "சரிபார்ப்பில் உள்ளது, இன்னும் கழிக்கவில்லை"), rupees(checking), "text"],
         ]}
       />
     </PaperModal>

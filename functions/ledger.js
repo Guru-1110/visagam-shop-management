@@ -1624,6 +1624,7 @@ export async function post(db, e, actor, now = Date.now()) {
         ...r,
         available: r.available - amount,
         refunded: (r.refunded || 0) + amount,
+        refunds: [...(r.refunds || []), { amount, day, at: now }],
       });
       await fund(db, "drawer", -amount);
       break;
@@ -1639,6 +1640,7 @@ export async function post(db, e, actor, now = Date.now()) {
         ...l,
         due: l.due - amount,
         writtenOff: (l.writtenOff || 0) + amount,
+        writeOffs: [...(l.writeOffs || []), { amount, day, at: now }],
       });
       break;
     }
@@ -1674,6 +1676,7 @@ export async function post(db, e, actor, now = Date.now()) {
           due: 0,
           cancelled: id,
           cancelledOn: day,
+          cancelledAt: now,
           cancelReason: note(p.reason),
         });
       }
@@ -1762,6 +1765,7 @@ export async function post(db, e, actor, now = Date.now()) {
         allocations: {},
         reversed: id,
         reversedOn: day,
+        reversedAt: now,
         reverseReason: note(p.reason),
         ...(missing && { notReceived: true, decidedBy: actor.uid, decidedAt: now }),
         closedShort,

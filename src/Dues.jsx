@@ -33,14 +33,18 @@ export function SendButton({ ask, opened, label, act, t, ta }) {
 }
 
 export function Message({ ask, data, updated, online, t, ta, act, onClose }) {
-  // null: getting the latest dues. false: they could not be fetched.
-  const [fresh, setFresh] = useState(null),
+  // The message shows at once. Its button works when the dues are from after this moment,
+  // or when they could not be fetched and the warning shows.
+  const [since] = useState(Date.now),
+    [asking, setAsking] = useState(true),
     [opened, setOpened] = useState(false),
     [error, setError] = useState("");
+  const fresh = online && (!live || updated >= since),
+    waiting = asking && !fresh;
   useEffect(() => {
     let open = true;
-    setFresh(null);
-    refresh().then((ok) => open && setFresh(ok));
+    setAsking(true);
+    refresh().catch(() => {}).then(() => open && setAsking(false));
     return () => {
       open = false;
     };
@@ -68,16 +72,13 @@ export function Message({ ask, data, updated, online, t, ta, act, onClose }) {
       next: { id: "message", ask },
     });
   const title = t("Send on WhatsApp", "வாட்ஸ்அப்பில் அனுப்பு");
-  if (fresh === null)
-    return (
-      <Modal title={title} onClose={onClose}>
-        <p className="message-wait" role="status">{t("Getting the latest dues…", "புதிய நிலுவை விவரம் பெறப்படுகிறது…")}</p>
-      </Modal>
-    );
   return (
     <Modal title={title} onClose={onClose}>
       <div className="form-body message-body">
-        {!fresh && (
+        {waiting && (
+          <p className="message-wait" role="status">{t("Getting the latest dues…", "புதிய நிலுவை விவரம் பெறப்படுகிறது…")}</p>
+        )}
+        {!fresh && !waiting && (
           <p className="callout" role="alert">
             <b>{t("No connection to the shop.", "கடை இணைப்பு இல்லை.")}</b>{" "}
             {t("These dues were last updated on", "இந்த நிலுவை கடைசியாகப் புதுப்பிக்கப்பட்டது:")}{" "}
@@ -136,6 +137,8 @@ export function Message({ ask, data, updated, online, t, ta, act, onClose }) {
         {message.text &&
           (!link ? (
             <button className="button primary" onClick={edit}>{t("Add phone number", "தொலைபேசி எண்ணைச் சேர்")}</button>
+          ) : waiting ? (
+            <button className="button primary" disabled>{t("Please wait…", "காத்திருக்கவும்…")}</button>
           ) : live ? (
             // A plain link, so the phone opens WhatsApp straight from the tap.
             <a className="button primary" href={link} target="_blank" rel="noreferrer" onClick={note}>
