@@ -4,6 +4,7 @@ import { businessDay, signedOff } from "../functions/ledger.js";
 import { billsOf, closingDay } from "./bills.js";
 import { Modal, rupees } from "./Entry.jsx";
 import { itemText } from "./forms.js";
+import { SendButton, maySend } from "./Dues.jsx";
 import { submit } from "./store.js";
 import { deviceName } from "./names.js";
 export function Reconcile({ data, actor, t, ta, queue }) {
@@ -89,12 +90,13 @@ export function Reconcile({ data, actor, t, ta, queue }) {
     </section>
   );
 }
-export function Statement({ row, data, t, ta, onClose }) {
+export function Statement({ row, data, actor, act, t, ta, onClose }) {
   const customer = row.id;
   const bills = billsOf(data).filter((x) => x.customer === customer);
   const payments = Object.values(data.receipts).filter(
     (x) => x.customer === customer,
   );
+  const due = bills.reduce((n, l) => n + l.due, 0);
   return (
     <Modal
       title={t("Customer statement", "வாடிக்கையாளர் கணக்கு")}
@@ -139,10 +141,13 @@ export function Statement({ row, data, t, ta, onClose }) {
         ))}
         <div className="bill-total">
           {t("Balance due", "மொத்த நிலுவை")}
-          <b>{rupees(bills.reduce((n, l) => n + l.due, 0))}</b>
+          <b>{rupees(due)}</b>
         </div>
       </article>
       <div className="modal-foot">
+        {due > 0 && maySend(actor) && (
+          <SendButton {...{ act, t, ta }} ask={{ kind: "due", customer }} opened={data.customers[customer]?.reminded} />
+        )}
         <button className="button primary" onClick={() => window.print()}>
           {t("Print / Save PDF", "அச்சிடு / PDF சேமி")}
         </button>

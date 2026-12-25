@@ -30,3 +30,11 @@ export const withNames = (data, text, ta) =>
         ? deviceName(data, id, ta)
         : id,
   );
+// "24 Dec", from a day like 2026-12-24.
+export const dateLabel = (day, ta, options = { day: "numeric", month: "short" }) =>
+  day
+    ? new Intl.DateTimeFormat(ta ? "ta-IN" : "en-IN", {
+        ...options,
+        timeZone: "Asia/Kolkata",
+      }).format(new Date(day + "T12:00:00+05:30"))
+    : "—";

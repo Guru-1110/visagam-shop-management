@@ -252,6 +252,7 @@ const offlineTypes = [
   "markBook",
   "submitDevice",
   "printed",
+  "reminder",
 ];
 export function nextReceipt(value, book) {
   const b = value?.data.books[book];
@@ -403,7 +404,7 @@ export async function submit(type, p, day = businessDay(), attachment = null, wa
   const load = billItems(p)[0].load,
     made = ["sale", "jcb"].includes(type) && cache?.actor.uid === a.uid,
     bill = made ? cache.data.loads[load]?.bill : null;
-  return { ...(result || { status: "queued" }), id, load, receiptNumber: issued?.join(", "), bill };
+  return { ...(result || { status: "queued" }), id, ref: p.ref, load, receiptNumber: issued?.join(", "), bill };
 }
 // Practice has no server. Entries made with no signal wait, and post when the signal is back.
 const sendPractice = () =>
@@ -492,6 +493,12 @@ export async function sync() {
       listener();
     }
   });
+}
+// Gets the newest records. False when the shop could not be reached, so they may be old.
+export async function refresh() {
+  const asked = Date.now();
+  await Promise.race([sync(), new Promise((ok) => setTimeout(ok, 8000))]);
+  return navigator.onLine && (!live || cache?.updated >= asked);
 }
 export async function changeAccess(payload) {
   const { call } = await firebaseClient();

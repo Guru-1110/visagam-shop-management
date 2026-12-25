@@ -11,7 +11,7 @@ export const practiceActors = {
   driver: { shop: "practice", uid: "Kumar", device: "Tractor phone", role: "driver" },
 };
 // Raise this when the sample changes, so a saved demo is made again.
-export const sampleVersion = 3;
+export const sampleVersion = 4;
 const practiceActor = practiceActors.owner,
   names = { Owner: "Arun", Devi: "Devi", Kumar: "Kumar" };
 export async function practiceData() {
@@ -245,5 +245,27 @@ export async function practiceData() {
     serial: 3,
     payLater: true,
   });
+  // Old dues for the Dues page: late, promised, due today, due tomorrow, and no phone number.
+  const day = (n) => businessDay(new Date(now + n * 86400000));
+  for (const [i, [customer, more, ...owed]] of [
+    ["Karthik Traders", {}, [-95, 1200000], [-40, 850000]],
+    ["Muthu Constructions", {}, [-12, 1800000]],
+    ["Rani Tea Stall", { phone: "" }, [-5, 230000]],
+    ["Lakshmi Stores", { lang: "English" }, [0, 640000]],
+    ["Anbu Homes", {}, [1, 975000]],
+  ].entries()) {
+    await emit("customer", { customer, limit: 3000000, phone: "900000002" + i, ...more });
+    for (const [n, [due, amount]] of owed.entries())
+      await emit("opening", {
+        kind: "Customer due",
+        ref: `OLD-${i + 1}${n ? "B" : ""}`,
+        subject: customer,
+        amount,
+        dueDate: day(due),
+        ownerSign: "Practice owner",
+        accountant: "Practice accountant",
+      });
+  }
+  await emit("promise", { customer: "Muthu Constructions", date: day(3), note: "After the site payment" });
   return s;
 }

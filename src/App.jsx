@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   BarChart3,
+  BellRing,
   BookOpen,
   Boxes,
   CalendarDays,
@@ -71,16 +72,19 @@ import {
 } from "./bills.js";
 import { forms, optionsTa, refill } from "./forms.js";
 import { nameReasons, say } from "./messages.js";
-import { deviceName, personName, roleName, withNames } from "./names.js";
+import { dateLabel, deviceName, personName, roleName, withNames } from "./names.js";
 import { Badge, Entry, Modal, rupees } from "./Entry.jsx";
 import { PrintBill, PrintReceipt, PrintSlip, SavedPanel } from "./Paper.jsx";
 import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
 import { Approval, UnverifiedList } from "./Approval.jsx";
+import { Dues, Message, maySend } from "./Dues.jsx";
+import { openedBefore } from "./reminders.js";
 import "./style.css";
 const pages = [
   ["overview", "Overview", "மேலோட்டம்", LayoutDashboard],
   ["sales", "Sales & bills", "விற்பனை", FileText],
   ["collections", "Collections", "வசூல்", HandCoins],
+  ["dues", "Dues", "நிலுவைகள்", BellRing],
   ["close", "Daily close", "நாள் முடிவு", ClipboardCheck],
   ["dispatch", "Dispatch & stock", "சரக்கு மற்றும் இருப்பு", Truck],
   ["wages", "Work & wages", "வேலை மற்றும் கூலி", HardHat],
@@ -112,6 +116,7 @@ const menus = {
     "voidSlip",
     "messageRetry",
   ],
+  dues: ["receipt", "promise", "customer", "writeoff"],
   close: ["count", "submitDevice", "close", "correct"],
   dispatch: [
     "trip",
@@ -249,13 +254,6 @@ function Login({ s }) {
   );
 }
 const sum = (rows, field) => rows.reduce((a, x) => a + (x[field] || 0), 0);
-const dateLabel = (day, ta, options = { day: "numeric", month: "short" }) =>
-  day
-    ? new Intl.DateTimeFormat(ta ? "ta-IN" : "en-IN", {
-        ...options,
-        timeZone: "Asia/Kolkata",
-      }).format(new Date(day + "T12:00:00+05:30"))
-    : "—";
 function Card({ label, value, detail, icon: Icon, tint }) {
   return (
     <div className="metric">
@@ -1153,6 +1151,7 @@ export default function App() {
       ({ dispatch: 1, wages: 2, vehicles: 3 }[id] || 0);
   const available = pages
     .filter(([id]) => visibleRelease(id))
+    .filter(([id]) => id !== "dues" || (actor && maySend(actor)))
     .filter(
       ([id]) =>
         actor?.role !== "driver" ||
@@ -1182,6 +1181,7 @@ export default function App() {
       overview: actor.role === "driver" ? "receipt" : "sale",
       sales: "sale",
       collections: "receipt",
+      dues: "receipt",
       close: "count",
       dispatch: "trip",
       wages: "wage",
@@ -1369,7 +1369,7 @@ export default function App() {
             )}
           </div>
           {saved && (
-            <SavedPanel {...{ saved, data, queue, t, ta, act }} onClose={() => V(null)} />
+            <SavedPanel {...{ saved, data, queue, actor, t, ta, act }} onClose={() => V(null)} />
           )}
           {openDayList.length > 0 && (
             <div className="notice">
@@ -1507,7 +1507,8 @@ export default function App() {
                   )}
                 </div>
               )}
-              <section className="panel table-panel">
+              {page === "dues" && maySend(actor) && <Dues {...{ data, t, ta, act }} />}
+              {table && <section className="panel table-panel">
                 <div className="tabs">
                   {tabs.map((k) => (
                     <button
@@ -1547,7 +1548,7 @@ export default function App() {
                     ta={ta}
                   />
                 )}
-              </section>
+              </section>}
             </>
           )}
           <footer className="footer">
@@ -1569,7 +1570,7 @@ export default function App() {
         (modal.id === "statement" && modal.table === "receipts" ? (
           <PrintReceipt
             row={data.receipts[modal.row.id] || modal.row}
-            {...{ data, queue, ta, auto: modal.auto }}
+            {...{ data, queue, actor, act, ta, auto: modal.auto }}
             onReverse={
               actor.role === "owner"
                 ? () => act("reverseReceipt", { initial: { ref: modal.row.id } })
@@ -1578,7 +1579,9 @@ export default function App() {
             onClose={() => A(null)}
           />
         ) : modal.id === "statement" ? (
-          <Statement row={modal.row} {...{ data, t, ta }} onClose={() => A(null)} />
+          <Statement row={modal.row} {...{ data, actor, act, t, ta }} onClose={() => A(null)} />
+        ) : modal.id === "message" ? (
+          <Message ask={modal.ask} {...{ data, updated: state.cache.updated, online, t, ta, act }} onClose={() => A(null)} />
         ) : modal.id === "slip" ? (
           <PrintSlip event={modal.row} {...{ data, queue, ta, auto: modal.auto }} onClose={() => A(null)} />
         ) : modal.id === "import" ? (
@@ -1702,7 +1705,7 @@ export default function App() {
             actor={actor}
             workspace={state.cache}
             data={data}
-            onClose={() => A(null)}
+            onClose={() => A((open) => (open === modal ? null : open))}
             onSaved={(r) => {
               const text =
                 (r.bill ? t("Bill ", "பில் ") + r.bill + " · " : "") + (r.status === "waiting"
@@ -1720,7 +1723,11 @@ export default function App() {
                     : r.status === "queued"
                       ? t("Saved on this device", "சாதனத்தில் சேமிக்கப்பட்டது")
                       : t("Entry posted", "பதிவு சேமிக்கப்பட்டது"));
+              // A customer who may have the bill in WhatsApp should hear that it is cancelled.
+              const cancelled = modal.id === "cancelBill" && data.loads[r.ref];
+              if (modal.next) A(modal.next);
               if (["sale", "jcb", "receipt"].includes(modal.id)) V({ ...r, text });
+              else if (cancelled && openedBefore(billOf(data, cancelled))) V({ ...r, load: r.ref, text });
               else S(text);
             }}
           />

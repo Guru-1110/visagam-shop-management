@@ -8,7 +8,9 @@ import {
 } from "../functions/ledger.js";
 import { billOf, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { Modal, PaymentActions, PaymentMark, rupees } from "./Entry.jsx";
+import { SendButton, maySend } from "./Dues.jsx";
 import { optionsTa } from "./forms.js";
+import { cancelToTell } from "./reminders.js";
 import { personName } from "./names.js";
 import { submit } from "./store.js";
 
@@ -191,7 +193,8 @@ function Items({ lines, t, ta }) {
 }
 export function PrintBill({ row, data, queue, ta, actor, act, auto, onClose, onCancelBill }) {
   const t = (a, b) => (ta ? b : a);
-  const { lines, total, due } = billOf(data, row),
+  const bill = billOf(data, row),
+    { lines, total, due } = bill,
     paid = row.cancelled ? 0 : total - due;
   const heads = lines.filter((x) => !x.part),
     checks = heads.map((x) => deliveryFor(data, x)),
@@ -226,11 +229,14 @@ export function PrintBill({ row, data, queue, ta, actor, act, auto, onClose, onC
         )
       }
       foot={
-        onCancelBill && !row.cancelled && (
-          <button className="button secondary" onClick={onCancelBill}>
-            {t("Cancel bill", "பில்லை ரத்து செய்")}
-          </button>
-        )
+        <>
+          {onCancelBill && !row.cancelled && (
+            <button className="button secondary" onClick={onCancelBill}>
+              {t("Cancel bill", "பில்லை ரத்து செய்")}
+            </button>
+          )}
+          {maySend(actor) && <SendBill {...{ bill, act, t, ta }} />}
+        </>
       }
     >
       <h2>{t("Sales bill", "விற்பனை பில்")} · {row.bill}</h2>
@@ -264,7 +270,20 @@ export function PrintBill({ row, data, queue, ta, actor, act, auto, onClose, onC
   );
 }
 
-export function PrintReceipt({ row, data, queue, ta, auto, onClose, onReverse }) {
+// For a bill, or to say that a bill the customer may have in WhatsApp is cancelled.
+function SendBill({ bill, act, t, ta }) {
+  if (!bill.cancelled) return <SendButton {...{ act, t, ta }} ask={{ kind: "bill", ref: bill.id }} />;
+  return (
+    cancelToTell(bill) && (
+      <SendButton
+        {...{ act, t, ta }}
+        ask={{ kind: "cancelled", ref: bill.id }}
+        label={t("Tell the customer it is cancelled", "ரத்து என வாடிக்கையாளரிடம் சொல்")}
+      />
+    )
+  );
+}
+export function PrintReceipt({ row, data, queue, actor, act, ta, auto, onClose, onReverse }) {
   const t = (a, b) => (ta ? b : a);
   const waiting = waitingFor(data, row),
     paidFor = new Map();
@@ -291,11 +310,16 @@ export function PrintReceipt({ row, data, queue, ta, auto, onClose, onReverse })
         )
       }
       foot={
-        onReverse && !row.unsent && !row.reversed && !row.refunded && (
-          <button className="button secondary" onClick={onReverse}>
-            {t("Reverse receipt", "ரசீதை ரத்து செய்")}
-          </button>
-        )
+        <>
+          {onReverse && !row.unsent && !row.reversed && !row.refunded && (
+            <button className="button secondary" onClick={onReverse}>
+              {t("Reverse receipt", "ரசீதை ரத்து செய்")}
+            </button>
+          )}
+          {maySend(actor) && !row.unsent && !row.reversed && (
+            <SendButton {...{ act, t, ta }} ask={{ kind: "paid", ref: row.id }} />
+          )}
+        </>
       }
     >
       <h2>{t("Payment receipt", "பண ரசீது")} · {row.book}-{row.serial}</h2>
@@ -399,7 +423,7 @@ function unsentReceipts(event) {
       ].filter(Boolean);
 }
 // Stays on the page after a bill or a payment is saved, until it is printed or closed.
-export function SavedPanel({ saved, data, queue, t, ta, act, onClose }) {
+export function SavedPanel({ saved, data, queue, actor, t, ta, act, onClose }) {
   const box = useRef(),
     bill = data.loads[saved.load],
     event = queue.find((e) => e.id === saved.id),
@@ -430,7 +454,7 @@ export function SavedPanel({ saved, data, queue, t, ta, act, onClose }) {
           <X size={18} />
         </button>
       </p>
-      {bill && button("bill", t("Print", "அச்சிடு"), "print", bill)}
+      {bill && !bill.cancelled && button("bill", t("Print", "அச்சிடு"), "print", bill)}
       {slip && button("slip", t("Print provisional slip", "தற்காலிக சீட்டை அச்சிடு"), "slip", event)}
       {receipts.map((r) =>
         button(
@@ -443,6 +467,10 @@ export function SavedPanel({ saved, data, queue, t, ta, act, onClose }) {
           "statement",
           r,
         ),
+      )}
+      {maySend(actor) && bill && <SendBill {...{ bill: billOf(data, bill), act, t, ta }} />}
+      {maySend(actor) && !saved.load && data.receipts[saved.id] && (
+        <SendButton {...{ act, t, ta }} ask={{ kind: "paid", ref: saved.id }} />
       )}
       {saved.load && !bill && event && (
         <small>{t("The bill can be printed after it is sent and has a number.", "பில் அனுப்பப்பட்டு எண் கிடைத்ததும் அச்சிடலாம்.")}</small>

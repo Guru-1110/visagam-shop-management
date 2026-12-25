@@ -1343,6 +1343,31 @@ select {
 .bill-total + .form-grid { margin-bottom: 14px; }
 .pay-note { font-size: 13px; line-height: 1.5; margin: 10px 0; }
 .form-body .callout { margin: 10px 0; line-height: 1.5; }
+/* Dues and WhatsApp messages. */
+.send-whatsapp { display: inline-grid; gap: 4px; justify-items: start; }
+.send-whatsapp .button { min-height: 40px; white-space: nowrap; }
+.send-whatsapp small { display: flex; align-items: center; gap: 4px; color: #4a6c44; font-size: 12px; font-weight: 600; }
+.remind-panel { margin-bottom: 16px; padding-bottom: 6px; }
+.remind-group h3 { margin: 0; padding: 8px 22px; background: #f7f8f4; font-size: 13px; }
+.remind-group.overdue h3 { background: #f8e5df; color: #a24831; }
+.remind-group.today h3 { background: #fbf0d5; color: #7a5716; }
+.remind-group ul { list-style: none; margin: 0; padding: 0; }
+.remind-group li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 22px; border-top: 1px solid var(--line); }
+.remind-group li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; font-size: 14px; }
+.remind-group li .text-btn, .dues-table .text-btn { padding: 0; font-size: 14px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
+.remind-group small, .dues-table small { color: #5b645b; font-size: 12px; }
+.remind-note { margin: 0; padding: 10px 22px; font-size: 13px; }
+.dues-table td small { display: block; }
+.dues-table .send-whatsapp small { display: flex; }
+.dues-table .late { color: #a24831; font-weight: 600; }
+.dues-table tfoot :is(th, td) { background: #f7f8f4; }
+.modal-foot a.button { text-decoration: none; }
+.message-wait { padding: 26px 22px; margin: 0; }
+.message-to { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 0 10px; font-size: 14px; }
+.message-to .whole { white-space: nowrap; }
+.message-to .text-btn { margin-left: auto; padding: 6px 0; }
+.message-text { margin: 0 0 12px; padding: 14px 16px; border-radius: 10px; background: #e3f4da; color: #14231a; font: 500 14px/1.55 "Nirmala UI", "Noto Sans Tamil", "Latha", Arial, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-opened { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; color: #2f6a3a; }
 .approve-field { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid #105451; border-radius: 6px; font-weight: 600; }
 .approve-field input { width: 20px; height: 20px; flex: none; }
 .approval { margin-bottom: 16px; padding: 0; grid-template-columns: minmax(128px, 1fr) 1.4fr; }
