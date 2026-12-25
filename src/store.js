@@ -267,8 +267,9 @@ function localCheck(data, queue, e) {
   if (e.type === "sale" && e.offline) {
     const p = e.p,
       amount = unpaidOn(p);
-    // Without reserved credit the bill waits here as a request, and is decided when it is sent.
-    if (amount > 0 && (p.reserve || !p.payLater)) {
+    // Without reserved credit the bill is decided when it is sent. Reserved credit only counts
+    // when the owner wants to be asked.
+    if (data.settings.shop?.askOwner && amount > 0 && (p.reserve || !p.payLater)) {
       const r = data.reservations[p.reserve],
         prior = queue
           .filter(

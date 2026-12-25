@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import * as ledger from "../functions/ledger.js";
 import { say } from "../src/messages.js";
 import { billStatus, billsOf } from "../src/bills.js";
-import { dayOf, shop, start } from "./support/ledger-shop.mjs";
+import { dayOf, shop as newShop, start } from "./support/ledger-shop.mjs";
 const { collectedOn, memoryStore, post, salesOn, viewFor } = ledger;
 const week = "2026-12-14";
+// The owner is asked before credit is given. tests/credit.test.js has the shop's normal way.
+const shop = (settings) => newShop({ askOwner: true, ...settings });
 
 // Days that were not closed.
 test("sales continue when two or three days were not closed, and each day's cash is right", async () => {

@@ -1,9 +1,13 @@
 // Checks the bill form, owner approval, bank money and unclosed days in the shared app.
 import assert from "node:assert/strict";
 import { businessDay } from "../functions/ledger.js";
-import { owner, person, runChecks, setup, shop } from "../tests/support/shop-app.mjs";
+import {
+  bank, cash, counter as shopCounter, of, owner, person, phoneBox, reference, runChecks, setup, shop,
+} from "../tests/support/shop-app.mjs";
 
 const day = (n) => businessDay(new Date(Date.now() + n * 86400000));
+// These checks are about the owner's approval. "npm run check:owner" has the shop's normal way.
+await setup("policy", { scope: "Pilot", stage: "2", askOwner: true });
 await setup("material", { material: "Sand", unit: "unit", rate: 100000 });
 await setup("adjust", { material: "Sand", quantity: 900000, reason: "Count" });
 await setup("material", { material: "Cement", unit: "bag", rate: 40000 });
@@ -25,49 +29,7 @@ const sell = (serial, amount) =>
 // The other checks take money after these days are closed, so the drawer count is exact.
 let closed;
 const daysClosed = new Promise((ok) => (closed = ok));
-async function counter(name, role = "cashier") {
-  const p = await person(name, role);
-  await setup("book", { book: name, collector: p.who.uid, forDevice: p.who.device, start: 1, end: 50 });
-  await daysClosed;
-  await p.refresh();
-  const { page, dialog } = p;
-  return Object.assign(p, {
-    newBill: async (customer, quantity) => {
-      await page.getByRole("button", { name: "New bill" }).first().click();
-      await dialog.getByPlaceholder("Type a name or choose a saved customer").fill(customer);
-      await p.fill("Delivery site", "Lake Road");
-      await p.fill("Quantity", String(quantity));
-    },
-    press: (name) => dialog.getByRole("button", { name, exact: true }).click(),
-    send: async (name = "Save entry") => {
-      await p.fits(name);
-      await dialog.getByRole("button", { name }).click();
-      await dialog.waitFor({ state: "hidden" });
-    },
-    // The boxes of one item, when a bill has several.
-    item: (n) => {
-      const part = dialog.locator("fieldset").nth(n - 1),
-        box = (label) => part.locator("label").filter({ has: page.locator("span").getByText(label, { exact: true }) }).locator("select, input");
-      return {
-        part,
-        box,
-        fill: async (material, quantity) => {
-          await box("Material").selectOption(material);
-          await box("Quantity").fill(String(quantity));
-        },
-      };
-    },
-    row: (text) => page.locator("tbody tr").filter({ hasText: text }).first(),
-    details: (text) => p.row(text).getByRole("button", { name: /View details/ }).click(),
-  });
-}
-const cash = "Cash received now (₹) · optional",
-  bank = "UPI or Bank received (₹) · optional",
-  reference = "UPI or bank reference",
-  phoneBox = "Customer’s phone number";
-const of = (table, customer) =>
-  Object.values(shop.table(table)).filter((x) => x.customer === customer);
-
+const counter = (name, role) => shopCounter(name, role, daysClosed);
 const checks = {
   "two days were not closed: a warning shows, sales continue, and each day closes with its own cash": async () => {
     const o = await person("appa", "owner"),

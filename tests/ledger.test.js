@@ -124,6 +124,7 @@ test("duplicate slips go to review, advances allocate when the named bill arrive
 });
 test("offline allowance is device-scoped and cannot be spent twice", async () => {
   const f = await fixture();
+  await f.run("policy", { scope: "Pilot", stage: "2", askOwner: true });
   await f.run("customer", { customer: "Buyer", limit: 500000 });
   const r = await f.run("reserveCredit", {
     customer: "Buyer",

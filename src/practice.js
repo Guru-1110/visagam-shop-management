@@ -11,7 +11,7 @@ export const practiceActors = {
   driver: { shop: "practice", uid: "Kumar", device: "Tractor phone", role: "driver" },
 };
 // Raise this when the sample changes, so a saved demo is made again.
-export const sampleVersion = 4;
+export const sampleVersion = 5;
 const practiceActor = practiceActors.owner,
   names = { Owner: "Arun", Devi: "Devi", Kumar: "Kumar" };
 export async function practiceData() {
@@ -197,7 +197,7 @@ export async function practiceData() {
       await emit("close", { reason: "Training day reconciled" }, day);
     }
   }
-  // One bill to approve and one UPI payment to verify, for the owner to try.
+  // A cashier's bills on credit and one UPI payment to verify, for the owner to try.
   const cement = {
     newCustomer: true,
     material: "Cement",

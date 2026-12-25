@@ -4,7 +4,8 @@ export const start = Date.parse("2026-12-07T05:30:00Z");
 export const dayOf = (n) => "2026-12-" + String(6 + n).padStart(2, "0");
 const week = "2026-12-14";
 // A shop with an owner, a deputy, a cashier and a driver. Day 1 is 7 December.
-export async function shop() {
+// The settings are the ones a new shop starts with, unless a test asks for others.
+export async function shop(settings = {}) {
   let data = emptyData(),
     seq = 0,
     today = 1;
@@ -25,7 +26,7 @@ export async function shop() {
     return { ...result, id: event.id };
   };
   const old = (type, p, actor, event) => run(type, p, actor, { event: { format: 1, offline: true, ...event } });
-  await run("policy", { scope: "Pilot", stage: "2" });
+  await run("policy", { scope: "Pilot", stage: "2", ...settings });
   await run("material", { material: "Sand", unit: "unit", rate: 100000 });
   await run("adjust", { material: "Sand", quantity: 900000, reason: "Count" });
   await run("vehicle", { vehicle: "Tractor", kind: "Tractor", ownership: "Owned" });

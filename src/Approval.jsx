@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import { businessDay, roles, waitingAmount } from "../functions/ledger.js";
-import { deliveryFor, waitingFor } from "./bills.js";
+import { creditGivenOn, deliveryFor, waitingFor } from "./bills.js";
 import { itemText, optionsTa } from "./forms.js";
 import { say } from "./messages.js";
-import { deviceName, personName } from "./names.js";
+import { dateLabel, deviceName, personName } from "./names.js";
 import { submit } from "./store.js";
 import { Badge, Modal, PaymentActions, rupees } from "./Entry.jsx";
 
@@ -144,6 +144,50 @@ const time = (at, ta) =>
   new Intl.DateTimeFormat(ta ? "ta-IN" : "en-IN", {
     day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata",
   }).format(new Date(at));
+
+// The owner sees at a glance who took goods today without paying in full.
+export function CreditToday({ data, t, ta, act }) {
+  const list = creditGivenOn(data, businessDay()),
+    total = list.reduce((n, x) => n + x.amount, 0);
+  return (
+    <section className="panel table-panel credit-today">
+      <div className="panel-heading">
+        <h2>{t("Credit given today", "இன்று கொடுத்த கடன்")}{list.length > 0 && ` · ${rupees(total)}`}</h2>
+      </div>
+      {list.length ? (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>{t("Customer", "வாடிக்கையாளர்")}</th>
+                <th>{t("Amount", "தொகை")}</th>
+                <th>{t("Due date", "கெடு தேதி")}</th>
+                <th>{t("Bill made by", "பில் போட்டவர்")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((x) => (
+                <tr key={x.id}>
+                  <td className="row-key">
+                    <button className="text-btn" onClick={() => act("print", { row: data.loads[x.id], table: "loads" })}>
+                      {data.customers[x.customer]?.name || x.customer}
+                    </button>
+                    <small>{x.bill}</small>
+                  </td>
+                  <td><b>{rupees(x.amount)}</b></td>
+                  <td>{dateLabel(x.dueDate, ta)}</td>
+                  <td>{personName(data, x.by, ta)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="remind-note">{t("No credit was given today.", "இன்று கடன் எதுவும் கொடுக்கவில்லை.")}</p>
+      )}
+    </section>
+  );
+}
 
 // Every UPI and Bank payment that nobody has found in the bank yet, one card each.
 export function UnverifiedList({ rows, data, actor, t, ta, act }) {

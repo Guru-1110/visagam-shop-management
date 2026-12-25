@@ -693,6 +693,7 @@ export async function post(db, e, actor, now = Date.now()) {
         // Older apps do not send these, so keep what the owner saved.
         newLimit: money(p.newLimit ?? policy.newLimit ?? 0),
         payDays: payDays(p.payDays ?? policy.payDays ?? 7),
+        askOwner: !!(p.askOwner ?? policy.askOwner),
         printSize: option(p.printSize ?? policy.printSize ?? printSizes[0], printSizes),
       });
       break;
@@ -1008,22 +1009,21 @@ export async function post(db, e, actor, now = Date.now()) {
       const credit = Math.max(0, total - paid - digital - advance),
         phone = phoneNumber(p.phone),
         dueDate = date(p.dueDate);
+      // Unless the owner wants to be asked, credit is given at once. The limit is only a warning.
+      const asks = !!policy.askOwner;
       let approval, reservation;
       if (credit && asksPayment && !c.phone && !phone)
         return refuse("A phone number is needed to buy on credit");
       if (credit && p.reserve) {
-        reservation = await need(db, "reservations", p.reserve);
-        assert(
-          reservation.device === actor.device &&
-            reservation.customer === c.id &&
-            reservation.day === day &&
-            reservation.remaining >= credit,
-          "Insufficient device credit allowance",
-        );
+        const r = await db.get("reservations", name(p.reserve)),
+          covers =
+            r?.device === actor.device && r.customer === c.id && r.day === day && r.remaining >= credit;
+        assert(covers || !asks, "Insufficient device credit allowance");
+        if (covers) reservation = r;
       } else if (credit) {
-        assert(!e.offline || p.payLater, "Offline credit requires a reservation");
+        assert(!asks || !e.offline || p.payLater, "Offline credit requires a reservation");
         assert(!asksPayment || p.payLater, "Enter the payment or choose Pay later");
-        if (!creditAllowed(await customerAvailable(db, c, day), credit)) {
+        if (asks && !creditAllowed(await customerAvailable(db, c, day), credit)) {
           assert(p.payLater, "Credit requires owner approval");
           if (actor.role === "owner" && p.approve === true)
             approval = { by: actor.uid, at: now, amount: credit, dueDate, event: id };
@@ -1033,6 +1033,7 @@ export async function post(db, e, actor, now = Date.now()) {
       const details = {
         ...lines[0],
         customer: c.id,
+        by: actor.uid,
         site: name(p.site),
         ...(jcb
           ? { working: work.working, travelFee: work.travelFee, job: jobOf(p, id, day, work) }

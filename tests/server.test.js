@@ -172,6 +172,7 @@ test("cancelling and reversing work through the server, for the owner only", asy
 });
 test("a cashier's credit bill waits on the server until the owner approves it", async (t) => {
   const { shop, owner, cashier, driver, run } = await yard(t);
+  await run("policy", { scope: "Pilot", stage: "2", askOwner: true });
   await run("book", { book: "A", collector: cashier.uid, start: 1, end: 9 });
   const asked = await shop.post(cashier, "sale", {
     load: "L1", customer: "New person", newCustomer: true, site: "Site", material: "Sand", unit: "unit",

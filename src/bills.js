@@ -85,12 +85,15 @@ export function billMoney(v, data) {
       ? Math.min(total, advanceFor(ofCustomer(data, "receipts", id), v.load))
       : 0,
     unpaid = Math.max(0, total - cash - digital - advance),
+    shop = data.settings.shop || {},
     credit = creditFor(
-      customer || { limit: data.settings.shop?.newLimit },
+      customer || { limit: shop.newLimit },
       ofCustomer(data, "loads", id),
       ofCustomer(data, "reservations", id),
       businessDay(),
     );
+  // Above the limit, or an old bill is not paid. It stops nothing, unless the owner wants to be asked.
+  const warn = unpaid > 0 && !v.reserve && !creditAllowed(credit, unpaid);
   return {
     total,
     cash,
@@ -99,7 +102,8 @@ export function billMoney(v, data) {
     unpaid,
     credit,
     needsPhone: unpaid > 0 && !customer?.phone && !customer?.hasPhone,
-    needsOwner: unpaid > 0 && !v.reserve && !creditAllowed(credit, unpaid),
+    warn,
+    needsOwner: warn && !!shop.askOwner,
     // Bank money may leave the shop as credit only when the limit covers it as well.
     holdsDelivery: !isJcb(v) && digital > 0 && !creditAllowed(credit, unpaid + digital),
   };
@@ -115,6 +119,12 @@ export const deliveryFor = (data, load) =>
     },
     businessDay(),
   );
+// The credit given on one day, newest first. A cancelled bill gives none.
+export const creditGivenOn = (data, day) =>
+  rows(data, "loads")
+    .filter((l) => l.day === day && l.granted > 0 && !l.cancelled)
+    .map((l) => ({ id: l.id, bill: l.bill, customer: l.customer, amount: l.granted, dueDate: l.dueDate, by: l.by, at: l.at }))
+    .sort((a, b) => b.at - a.at);
 export const unverified = (data) =>
   rows(data, "receipts").filter((r) => !r.verified && !r.reversed);
 export const waitingBills = (data) =>

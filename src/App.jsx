@@ -76,7 +76,7 @@ import { dateLabel, deviceName, personName, roleName, withNames } from "./names.
 import { Badge, Entry, Modal, rupees } from "./Entry.jsx";
 import { PrintBill, PrintReceipt, PrintSlip, SavedPanel } from "./Paper.jsx";
 import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
-import { Approval, UnverifiedList } from "./Approval.jsx";
+import { Approval, CreditToday, UnverifiedList } from "./Approval.jsx";
 import { Dues, Message, maySend } from "./Dues.jsx";
 import { openedBefore } from "./reminders.js";
 import "./style.css";
@@ -304,7 +304,7 @@ function Dashboard({ data, ta, t, go, act, actor }) {
             <li>{t("Choose Cement and enter 2 bags. Check the total of ₹780.", "சிமெண்ட் 2 மூட்டை தேர்வு செய்து ₹780 சரிபார்க்கவும்.")}</li>
             <li>{t("Select Add item to put Red bricks on the same bill. Both items get one bill number.", "அதே பில்லில் செங்கல் சேர்க்க, “பொருள் சேர்” என்பதைத் தேர்ந்தெடுக்கவும். இரண்டுக்கும் ஒரே பில் எண்.")}</li>
             <li>{t("Choose Paid in full · Cash, then Save entry. Open the bill below to print it.", "முழு ரொக்கப் பணம் தேர்வு செய்து சேமிக்கவும். கீழே பில்லைத் திறந்து அச்சிடவும்.")}</li>
-            <li>{t("Choose Cashier above and save another bill with Pay later. Then choose Owner to approve it.", "மேலே காசாளரைத் தேர்ந்தெடுத்து, “பிறகு செலுத்துவார்” மூலம் இன்னொரு பில்லைச் சேமிக்கவும். பிறகு உரிமையாளராக அதை ஏற்கவும்.")}</li>
+            <li>{t("Choose Cashier above and save another bill with Pay later. Then choose Owner to see it in Credit given today.", "மேலே காசாளரைத் தேர்ந்தெடுத்து, “பிறகு செலுத்துவார்” மூலம் இன்னொரு பில்லைச் சேமிக்கவும். பிறகு உரிமையாளரைத் தேர்ந்தெடுத்து, “இன்று கொடுத்த கடன்” பட்டியலில் பார்க்கவும்.")}</li>
           </ol>
         </details>
       )}
@@ -378,6 +378,7 @@ function Dashboard({ data, ta, t, go, act, actor }) {
             ))}
         </section>
       </div>
+      {actor.role === "owner" && <CreditToday {...{ data, t, ta, act }} />}
       <section className="panel table-panel">
         <div className="panel-heading">
           <div>
@@ -1188,11 +1189,15 @@ export default function App() {
       vehicles: "hire",
       setup: "opening",
     }[page];
+  const asksOwner = !!data.settings.shop?.askOwner;
   const actions = (menus[page] || [])
     .filter((id) => hasSms || id !== "messageRetry")
+    // Credit is reserved for a phone only when the owner decides about credit.
+    .filter((id) => asksOwner || id !== "reserveCredit")
     .filter((id) => roles[id]?.includes(actor.role));
   const tabs = (groupTables[page] || [])
     .filter((id) => hasSms || id !== "messages")
+    .filter((id) => id !== "approvals" || asksOwner || Object.keys(data.approvals).length > 0)
     // Cashiers receive worker names only, so this table would show wrong zeros.
     .filter((id) => id !== "workers" || actor.role === "owner")
     .filter(

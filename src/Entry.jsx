@@ -635,7 +635,7 @@ export const PaymentMark = ({ state, t }) =>
   );
 // Says what happens to the money that is not in the drawer yet.
 function BillNotes({ bill, credit, asks, actor, values, update, t, ta, jcb }) {
-  const { unpaid, digital, advance, needsOwner } = bill,
+  const { unpaid, digital, advance, needsOwner, warn } = bill,
     unpaidText = rupees(unpaid);
   const why = bill.credit.approved
     ? t("An earlier approved bill is still unpaid.", "முன்பு ஒப்புதல் பெற்ற பில் இன்னும் செலுத்தப்படவில்லை.")
@@ -664,9 +664,15 @@ function BillNotes({ bill, credit, asks, actor, values, update, t, ta, jcb }) {
       {credit && (
         <p className="callout">
           {t("To pay later:", "பிறகு செலுத்த வேண்டியது:")} <b>{unpaidText}</b>.{" "}
-          {!needsOwner
-            ? t("Within the credit limit.", "கடன் வரம்புக்குள் உள்ளது.")
-            : why}
+          {!warn ? (
+            t("Within the credit limit.", "கடன் வரம்புக்குள் உள்ளது.")
+          ) : needsOwner ? (
+            why
+          ) : (
+            <span className="credit-warning">
+              <b>{t("Warning:", "எச்சரிக்கை:")}</b> {why} {t("You can still save this bill.", "இருந்தாலும் இந்த பில்லைச் சேமிக்கலாம்.")}
+            </span>
+          )}
           {asks && (
             <>
               {" "}

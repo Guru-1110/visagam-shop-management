@@ -125,10 +125,26 @@ const checks = {
     await owner.locator("tbody tr").filter({ hasText: "₹1,234" }).getByText("Kumar").waitFor();
     assert.deepEqual(v.errors, []);
   },
-  "a cashier's credit bill waits, and the owner approves it; unverified UPI money stops delivery": async () => {
+  "a cashier bills on credit at once, and the owner sees it; when the owner wants to be asked, the bill waits": async () => {
     const v = await visitor(),
       { page } = v,
       dialog = page.getByRole("dialog");
+    await as(page, "Cashier");
+    await fillBill(page, "Quick visitor");
+    await dialog.getByRole("button", { name: "Pay later" }).click();
+    await dialog.getByText("This is above the credit limit. You can still save this bill.").waitFor();
+    await dialog.getByLabel("Customer’s phone number").fill("9876500002");
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert(await hasBill(page, "Quick visitor"));
+    await as(page, "Owner");
+    await page.locator(".credit-today tbody tr").filter({ hasText: "Quick visitor" }).getByText("Devi").waitFor();
+    await go(page, "Shop settings");
+    await page.locator(".more-actions summary").click();
+    await page.locator(".actions").getByRole("button", { name: "Shop settings" }).click();
+    await dialog.getByLabel("Ask the owner before giving credit").check();
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await dialog.waitFor({ state: "hidden" });
     await as(page, "Cashier");
     await fillBill(page, "Credit visitor");
     await dialog.getByRole("button", { name: "Pay later" }).click();

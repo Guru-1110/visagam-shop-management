@@ -25,6 +25,8 @@ const site = {
   en: "Plot 14, Lake View Extension, opposite the Government Higher Secondary School",
   ta: "மனை எண் 14, ஏரிக்கரை விரிவாக்கம், அரசு மேல்நிலைப் பள்ளி எதிரில்",
 };
+// The owner is asked about credit here, so a waiting bill can be checked too.
+await setup("policy", { scope: "Pilot", stage: "2", askOwner: true });
 for (const [material, unit, rate] of items) await setup("material", { material, unit, rate });
 for (const customer of [buyer.en, buyer.ta, "Senthil Builders"])
   await setup("customer", { customer, limit: 10 ** 11, phone: "9000000000" });

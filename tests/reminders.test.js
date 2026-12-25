@@ -52,7 +52,7 @@ test("today's reminders: due tomorrow, due today and overdue, each customer once
   assert.deepEqual([list.overdue, list.today, list.tomorrow].map(names), [["Late"], ["Today"], ["Tomorrow"]]);
 });
 test("a promised date pauses the reminders only, and they start again when it passes", async () => {
-  const s = await shop();
+  const s = await shop({ askOwner: true });
   await owes(s, "Promise", [[5, 1000]]);
   await s.run("promise", { customer: "Promise", date: dayOf(4) });
   const shown = (day) => names(reminders(dues(s.data, day), day).overdue);
@@ -159,7 +159,7 @@ test("a long list of bills stays short enough for a link, and the total is still
   assert(whatsappLink("9876543210", message).length < 8000, String(whatsappLink("9876543210", message).length));
 });
 test("no message for a waiting or cancelled bill, except to say it is cancelled after it was opened", async () => {
-  const s = await shop();
+  const s = await shop({ askOwner: true });
   const ask = (ref, kind = "bill") => messageFor(s.data, { kind, ref }, { today, ...about });
   const waiting = await s.bill(1, { load: "W1", phone: "9876543210", payLater: true });
   assert.equal(waiting.status, "waiting");

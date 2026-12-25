@@ -161,6 +161,51 @@ export async function person(name, role) {
   });
 }
 
+// Someone at the counter with their own receipt book, and short commands for the bill form.
+export async function counter(name, role = "cashier", ready) {
+  const p = await person(name, role);
+  await setup("book", { book: name, collector: p.who.uid, forDevice: p.who.device, start: 1, end: 50 });
+  await ready;
+  await p.refresh();
+  const { page, dialog } = p;
+  return Object.assign(p, {
+    newBill: async (customer, quantity) => {
+      await page.getByRole("button", { name: "New bill" }).first().click();
+      await dialog.getByPlaceholder("Type a name or choose a saved customer").fill(customer);
+      await p.fill("Delivery site", "Lake Road");
+      await p.fill("Quantity", String(quantity));
+    },
+    press: (name) => dialog.getByRole("button", { name, exact: true }).click(),
+    send: async (name = "Save entry") => {
+      await p.fits(name);
+      await dialog.getByRole("button", { name }).click();
+      await dialog.waitFor({ state: "hidden" });
+    },
+    // The boxes of one item, when a bill has several.
+    item: (n) => {
+      const part = dialog.locator("fieldset").nth(n - 1),
+        box = (label) => part.locator("label").filter({ has: page.locator("span").getByText(label, { exact: true }) }).locator("select, input");
+      return {
+        part,
+        box,
+        fill: async (material, quantity) => {
+          await box("Material").selectOption(material);
+          await box("Quantity").fill(String(quantity));
+        },
+      };
+    },
+    row: (text) => page.locator("tbody tr").filter({ hasText: text }).first(),
+    details: (text) => p.row(text).getByRole("button", { name: /View details/ }).click(),
+  });
+}
+export const cash = "Cash received now (₹) · optional",
+  bank = "UPI or Bank received (₹) · optional",
+  reference = "UPI or bank reference",
+  phoneBox = "Customer’s phone number";
+export const of = (table, customer) =>
+  Object.values(shop.table(table)).filter((x) => x.customer === customer);
+
+
 export const runChecks = (checks) =>
   runAll(checks, async () => {
     await browser.close();
