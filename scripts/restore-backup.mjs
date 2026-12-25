@@ -81,7 +81,8 @@ async function main() {
   const { default: postgres } = await import("postgres").catch(() => {
     throw Error("Run this first: npm install --no-save postgres@3.4.7");
   });
-  const sql = postgres(process.env.VISAGAM_DB, { max: 1, prepare: false, onnotice: () => {} });
+  const here = ["127.0.0.1", "localhost"].includes(new URL(process.env.VISAGAM_DB).hostname),
+    sql = postgres(process.env.VISAGAM_DB, { max: 1, prepare: false, onnotice: () => {}, ssl: here ? false : "require" });
   try {
     const totals = await restore(records, sql);
     console.log("\nRestored. Every record was read back and is the same. Totals in the database:\n" + showTotals(totals));

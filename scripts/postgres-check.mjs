@@ -2,7 +2,7 @@
 // See tests/support/postgres.mjs for what it needs. It never contacts the live database.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { businessDay, roles } from "../functions/ledger.js";
@@ -210,6 +210,44 @@ const checks = {
     } finally {
       await rm(folder, { recursive: true });
     }
+  },
+  "first setup: the owner gets in, and a clean start removes the test bills only after a backup": async () => {
+    const sqlFile = (name) => readFile(new URL(`../supabase/setup/${name}.sql`, import.meta.url), "utf8");
+    // The file for the first owner, on an empty shop. A second time changes nothing.
+    const empty = await database(),
+      owner = { uid: "9d1f2f8e-0000-4000-8000-000000000001", device: "9d1f2f8e-0000-4000-8000-000000000002" },
+      first = (await sqlFile("first-owner")).replaceAll("OWNER_USER_ID", owner.uid).replaceAll("COUNTER_DEVICE_ID", owner.device);
+    await empty.sql.unsafe(first);
+    await assert.rejects(empty.sql.unsafe(first), /duplicate key/);
+    const fresh = await realShop({ base: empty, copies: 1 }),
+      seen = await fresh.call(owner, "workspace", { stamp: null });
+    assert.deepEqual([seen.status, seen.body.actor?.role, seen.body.data?.members[owner.uid]?.name], [200, "owner", "Owner"]);
+
+    // A backup in a new project has the old sign-ins, so the owner gets in with the new one. Nothing else changes.
+    const moved = await database();
+    await moved.sql`insert into visagam.records values ('visagam', 'settings', 'shop', '{"id":"shop","scope":"Whole shop","stage":"2"}'), ('visagam', 'members', 'old', '{"id":"old","role":"owner","active":true}')`;
+    await moved.sql.unsafe(first);
+    const [{ body: kept }] = await moved.sql`select body from visagam.records where category = 'settings'`;
+    assert.equal(kept.stage, "2");
+
+    const s = await yard({ copies: 1 }),
+      { cashier } = s.who,
+      clean = await sqlFile("start-clean");
+    await s.must(cashier, "sale", s.sale("TEST-1"));
+    const before = (await s.call(cashier, "workspace", { stamp: null })).body;
+    await assert.rejects(s.sql.unsafe(clean), /First download an encrypted backup/);
+    assert.equal(Object.keys(await s.table("loads")).length, 1);
+    assert.equal((await s.call(s.who.owner, "backup")).status, 200);
+    await s.sql.unsafe(clean);
+    const left = await s.sql`select distinct category from visagam.records order by category`;
+    assert.deepEqual(left.map((x) => x.category), ["devices", "members", "settings"]);
+    // The same people work on, their phones forget the test bills, and numbers start again.
+    const after = mergeView(before, (await s.call(cashier, "workspace", { stamp: before.stamp })).body);
+    assert.deepEqual([Object.keys(after.data.loads), after.data.settings.shop.stage], [[], "2"]);
+    await s.must(s.who.owner, "material", { material: "Sand", unit: "unit", rate: 100000 });
+    await s.must(s.who.owner, "customer", { customer: "Regular", limit: 0, phone: "9876500000" });
+    await s.must(cashier, "sale", s.sale("REAL-1"));
+    assert.equal((await s.table("loads"))["REAL-1"].bill, "VB-000001");
   },
   "a 90-day ledger: saving and syncing stay quick and small": async () => {
     const s = await realShop({ copies: 2 }),

@@ -43,7 +43,7 @@ export async function runAll(checks, close) {
             console.log("PASS  " + name);
           } catch (e) {
             failed++;
-            console.log("FAIL  " + name + "\n      " + e.message.split("\n").slice(0, 6).join("\n      "));
+            console.log("FAIL  " + name + "\n      " + (e.message + (e.cause ? " · " + (e.cause.code || e.cause.message) : "")).split("\n").slice(0, 6).join("\n      "));
           }
         }),
     );

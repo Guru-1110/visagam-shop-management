@@ -93,6 +93,7 @@ const auth = createServer((req, res) => {
   const [, id] = /^Bearer (.+)$/.exec(req.headers.authorization || "") || [];
   res.writeHead(id ? 200 : 401, { "content-type": "application/json" }).end(JSON.stringify({ id }));
 });
+auth.keepAliveTimeout = 120000;
 await new Promise((ok) => auth.listen(0, "127.0.0.1", ok));
 
 // A shop with its people, served by several copies of the server function.

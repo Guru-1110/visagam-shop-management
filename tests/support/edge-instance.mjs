@@ -24,5 +24,7 @@ const server = createServer(async (req, res) => {
   );
   res.writeHead(answer.status, { "content-type": "application/json" }).end(await answer.text());
 });
+// The checks can be busy for some seconds. An idle connection must stay open for them.
+server.keepAliveTimeout = 120000;
 server.listen(0, "127.0.0.1", () => process.send(server.address().port));
 process.on("disconnect", () => process.exit());
