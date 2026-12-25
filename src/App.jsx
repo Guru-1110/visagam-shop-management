@@ -1051,7 +1051,7 @@ function download(file, value) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(u), 1000);
 }
-function Backup({ t, actor, onClose }) {
+function Backup({ t, ta, actor, onClose }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   async function backup(event) {
@@ -1067,13 +1067,18 @@ function Backup({ t, actor, onClose }) {
       const client = await firebaseClient();
       const records = await client.call("backup", {shop: actor.shop, device: actor.device});
       if (!Array.isArray(records) || !records.length) throw Error("No ledger records received");
-      const { encryptLedger } = await import("./backup.js");
+      const { encryptLedger, openLedger } = await import("./backup.js");
       const backup = await encryptLedger(records, password);
+      // Open it again before it is saved, so a bad file is never taken for a backup.
+      if ((await openLedger(backup, password)).length !== records.length)
+        throw Error("The backup could not be checked. Try again");
       download("visagam-" + businessDay() + ".encrypted.json", backup);
       form.reset();
-      setMessage(t("Check Downloads for your encrypted copy.", "பதிவிறக்கங்களில் நகலைச் சரிபார்க்கவும்."));
+      setMessage(t(`Backup checked: ${records.length} records. It is in your Downloads folder. Copy it to a USB drive or another computer.`,
+        `நகல் சரிபார்க்கப்பட்டது: ${records.length} பதிவுகள். அது Downloads கோப்புறையில் உள்ளது. USB அல்லது வேறு கணினியில் பிரதி எடுக்கவும்.`));
+      void sync();
     } catch (error) {
-      setMessage(error.message);
+      setMessage(say(error.message, ta));
     } finally {
       setBusy(false);
     }
@@ -1503,6 +1508,14 @@ export default function App() {
                       ? new Date(data.settings.backup.at).toLocaleString()
                       : t("No verified backup yet", "இன்னும் உறுதிசெய்யப்படவில்லை")}
                   </span>
+                  {freeShared && actor.role === "owner" && (
+                    <span>
+                      {t("Last backup you downloaded", "நீங்கள் கடைசியாகப் பதிவிறக்கிய நகல்")}:{" "}
+                      {data.settings.backupDownload?.at
+                        ? new Date(data.settings.backupDownload.at).toLocaleString(ta ? "ta-IN" : "en-IN")
+                        : t("Never", "இதுவரை இல்லை")}
+                    </span>
+                  )}
                   {actor.role === "owner" && (
                     <button
                       className="text-btn"
@@ -1636,7 +1649,7 @@ export default function App() {
             onClose={() => A(null)}
           />
         ) : modal.id === "backup" ? (
-          <Backup t={t} actor={actor} onClose={() => A(null)} />
+          <Backup t={t} ta={ta} actor={actor} onClose={() => A(null)} />
         ) : modal.id === "access" ? (
           <Access t={t} ta={ta} data={data} onClose={() => A(null)} />
         ) : modal.id === "detail" ? (

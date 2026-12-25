@@ -6,6 +6,17 @@ function base64(bytes) {
   return chunks.join("");
 }
 
+const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+// Opens a backup again, so the app can check a new one before the owner relies on it.
+export async function openLedger({ salt, nonce, ciphertext, tag }, password) {
+  const secret = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt: bytes(salt), iterations: 600000 },
+    secret, { name: "AES-GCM", length: 256 }, false, ["decrypt"],
+  );
+  const sealed = new Uint8Array([...bytes(ciphertext), ...bytes(tag)]);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(nonce) }, key, sealed)));
+}
 export async function encryptLedger(records, password) {
   const encoder = new TextEncoder();
   const salt = crypto.getRandomValues(new Uint8Array(16));

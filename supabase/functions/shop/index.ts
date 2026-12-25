@@ -110,6 +110,8 @@ Deno.serve(async (req) => {
         if (actor.role !== "owner") deny();
         out = await tx`select shop, category, id, body from visagam.records
           where shop=${shop} order by category, id`;
+        // The owner sees when they last downloaded one.
+        db.set("settings", "backupDownload", { at: Date.now(), by: uid, count: out.length });
       } else if (method === "staffAccess") {
         if (actor.role !== "owner" || typeof p.active !== "boolean") deny();
         const id = name(p.id);
