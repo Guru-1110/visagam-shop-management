@@ -13,12 +13,8 @@ import { practiceData, practiceActors, sampleVersion } from "./practice.js";
 import { deliveryFor } from "./bills.js";
 import { mergeView } from "./sync.js";
 // The public demo never connects to a shop, whatever settings were present when it was built.
-export const sharedSite = import.meta.env.MODE !== "demo" && Boolean(import.meta.env.VITE_SUPABASE_URL || import.meta.env.VITE_FIREBASE_PROJECT_ID);
+export const sharedSite = import.meta.env.MODE !== "demo" && Boolean(import.meta.env.VITE_SUPABASE_URL);
 export const live = sharedSite && location.hash !== "#practice";
-export const freeShared = live && Boolean(import.meta.env.VITE_SUPABASE_URL);
-
-// The free service has no SMS, so practice does not show it either.
-export const hasSms = live && !freeShared;
 const shop = import.meta.env.VITE_SHOP_ID || "visagam";
 export const freshSample = "Fresh sample data is ready. Earlier demo entries were cleared.";
 let database,
@@ -56,7 +52,7 @@ async function io(key, value) {
 // Practice has one sample ledger, shared by the owner, the cashier and the driver.
 const key = (a) =>
   !live ? "practice|Owner|Counter" :
-  (freeShared ? import.meta.env.VITE_SUPABASE_URL + "|" : "") +
+  import.meta.env.VITE_SUPABASE_URL + "|" +
   [a.shop, a.uid, a.device].join("|");
 let serial = Promise.resolve();
 function lock(id, fn) {
@@ -93,43 +89,9 @@ export function deviceFor(uid) {
   }
   return device;
 }
-export async function firebaseClient() {
+export async function shopClient() {
   if (!sharedSite) throw Error("The demo has no server");
-  if (!cloud) {
-    cloud = (async () => {
-      if (freeShared) return (await import("./freeClient.js")).freeClient();
-      const [{ initializeApp }, authApi, fnsApi] = await Promise.all([
-        import("firebase/app"),
-        import("firebase/auth"),
-        import("firebase/functions"),
-      ]);
-      const app = initializeApp({
-        projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-        authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-        apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-        appId: import.meta.env.VITE_FIREBASE_APP_ID,
-      });
-      const auth = authApi.getAuth(app),
-        fns = fnsApi.getFunctions(app, "asia-south1");
-      if (import.meta.env.VITE_USE_EMULATORS === "true") {
-        authApi.connectAuthEmulator(auth, "http://127.0.0.1:9099", {
-          disableWarnings: true,
-        });
-        fnsApi.connectFunctionsEmulator(fns, "127.0.0.1", 5001);
-      }
-      return {
-        auth,
-        authApi,
-        call: (n, p) =>
-          fnsApi
-            .httpsCallable(
-              fns,
-              n,
-            )(p)
-            .then((r) => r.data),
-      };
-    })();
-  }
+  cloud ||= import("./freeClient.js").then((x) => x.freeClient());
   return cloud;
 }
 async function save(value) {
@@ -213,33 +175,28 @@ export async function init() {
   }
   // Ask the browser not to clear entries that are still waiting to be sent.
   void navigator.storage?.persist?.().catch(() => {});
-  if (freeShared) {
-    // Open the ledger of the person already signed in, without waiting for the network.
-    const uid = (await import("./freeClient.js")).savedUser();
-    if (uid) await openLedger(uid);
-    // A renewal that fails now would delay the next one by a minute after the signal returns.
-    if (uid && !navigator.onLine)
-      await new Promise((ok) => {
-        window.addEventListener("online", ok, { once: true });
-        stopWaiting = ok;
-      });
-  }
-  const { auth, authApi } = await firebaseClient();
-  authApi.onAuthStateChanged(auth, async (user) => {
-    if (!user) return closeLedger();
-    if (session?.uid !== user.uid) await openLedger(user.uid);
+  // Open the ledger of the person already signed in, without waiting for the network.
+  const saved = (await import("./freeClient.js")).savedUser();
+  if (saved) await openLedger(saved);
+  // A renewal that fails now would delay the next one by a minute after the signal returns.
+  if (saved && !navigator.onLine)
+    await new Promise((ok) => {
+      window.addEventListener("online", ok, { once: true });
+      stopWaiting = ok;
+    });
+  (await shopClient()).onUser(async (uid) => {
+    if (!uid) return closeLedger();
+    if (session?.uid !== uid) await openLedger(uid);
     await sync();
   });
 }
 export async function login(email, password) {
-  const { auth, authApi } = await firebaseClient();
-  await authApi.signInWithEmailAndPassword(auth, email, password);
+  await (await shopClient()).signIn(email, password);
 }
 export async function logout() {
   closeLedger();
-  if (freeShared) (await import("./freeClient.js")).forgetUser();
-  const { auth, authApi } = await firebaseClient();
-  await authApi.signOut(auth);
+  (await import("./freeClient.js")).forgetUser();
+  await (await shopClient()).signOut();
   stopWaiting();
 }
 const offlineTypes = [
@@ -433,9 +390,9 @@ export async function sync() {
   if (!live) return sendPractice();
   const a = { ...session },
     k = key(a);
-  const { call, ready } = await firebaseClient();
+  const { call, ready } = await shopClient();
   // Without a renewed sign-in the server would refuse. Keep the ledger open and try again soon.
-  if (ready && !(await ready())) {
+  if (!(await ready())) {
     if (!session || key(session) !== k) return;
     lastError = "Waiting for the connection to the shop";
     listener();
@@ -465,13 +422,7 @@ export async function sync() {
           value.queue = value.queue.filter((x) => x.id !== event.id);
           await save(value);
         } catch (e) {
-          if (
-            ![
-              "functions/failed-precondition",
-              "functions/invalid-argument",
-            ].includes(e.code)
-          )
-            throw e;
+          if (e.code !== "refused") throw e;
           event.state = "rejected";
           event.error = e.message;
           await save(value);
@@ -486,7 +437,7 @@ export async function sync() {
       if (!session || key(session) !== k) return;
       lastError = e.message;
       if (
-        e.code === "functions/permission-denied" &&
+        e.code === "not-allowed" &&
         session &&
         key(session) === k
       ) {
@@ -504,7 +455,7 @@ export async function sync() {
 export const refresh = () =>
   Promise.race([sync(), new Promise((ok) => setTimeout(ok, 20000))]);
 export async function changeAccess(payload) {
-  const { call } = await firebaseClient();
+  const { call } = await shopClient();
   await call("staffAccess", {
     shop: session.shop,
     device: session.device,
@@ -519,7 +470,7 @@ export async function referEntry(id) {
     const value = await io(k),
       event = value.queue.find((e) => e.id === id && e.state === "rejected");
     if (!event) throw Error("Select a rejected entry");
-    const { call } = await firebaseClient();
+    const { call } = await shopClient();
     await call("referRejected", { shop: a.shop, device: a.device, event });
     value.queue = value.queue.filter((e) => e.id !== id);
     await save(value);

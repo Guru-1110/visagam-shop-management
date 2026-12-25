@@ -53,10 +53,8 @@ import {
   changeAccess,
   exportQueue,
   referEntry,
-  firebaseClient,
-  freeShared,
+  shopClient,
   freshSample,
-  hasSms,
   practiceEvidence,
   refreshPractice,
   sharedSite,
@@ -115,7 +113,6 @@ const menus = {
     "book",
     "markBook",
     "voidSlip",
-    "messageRetry",
   ],
   dues: ["receipt", "promise", "customer", "writeoff"],
   close: ["count", "submitDevice", "close", "correct"],
@@ -143,7 +140,7 @@ const menus = {
 };
 const groupTables = {
   sales: ["loads", "approvals", "customers", "reservations"],
-  collections: ["receipts", "unverified", "funds", "payouts", "books", "messages"],
+  collections: ["receipts", "unverified", "funds", "payouts", "books"],
   close: ["days", "reviews", "devices"],
   dispatch: ["trips", "stock", "suppliers", "stockHolds"],
   wages: ["workers", "wages", "payouts", "jobs"],
@@ -160,7 +157,6 @@ const tableNames = {
   funds: ["Cash custody", "கையிருப்புப் பணம்"],
   payouts: ["Payouts", "செலவுகள்"],
   books: ["Slip books", "ரசீது புத்தகங்கள்"],
-  messages: ["SMS receipts", "SMS ரசீதுகள்"],
   days: ["Day closes", "நாள் முடிவுகள்"],
   reviews: ["Review list", "ஆய்வுப் பட்டியல்"],
   devices: ["Devices", "சாதனங்கள்"],
@@ -748,7 +744,6 @@ function columns(table, data, ta) {
     reservations: ["id", "customer", "device", "day", "remaining"],
     stockHolds: ["id", "material", "device", "remaining"],
     suppliers: ["id", "due"],
-    messages: ["receipt", "amount", "status", "attempts"],
     queue: ["type", "day", "state", "error"],
   };
   return (
@@ -1035,7 +1030,7 @@ function DemoBar({ role, t, ta, onRole }) {
 async function getAttachment(row, data, actor) {
   const file = live
     ? await (
-        await firebaseClient()
+        await shopClient()
       ).call("readEvidence", {
         shop: actor.shop,
         device: actor.device,
@@ -1073,7 +1068,7 @@ function Backup({ t, ta, actor, onClose }) {
     }
     setBusy(true);
     try {
-      const client = await firebaseClient();
+      const client = await shopClient();
       const records = await client.call("backup", {shop: actor.shop, device: actor.device});
       if (!Array.isArray(records) || !records.length) throw Error("No ledger records received");
       const { encryptLedger, openLedger } = await import("./backup.js");
@@ -1213,12 +1208,10 @@ export default function App() {
     }[page];
   const asksOwner = !!data.settings.shop?.askOwner;
   const actions = (menus[page] || [])
-    .filter((id) => hasSms || id !== "messageRetry")
     // Credit is reserved for a phone only when the owner decides about credit.
     .filter((id) => asksOwner || id !== "reserveCredit")
     .filter((id) => roles[id]?.includes(actor.role));
   const tabs = (groupTables[page] || [])
-    .filter((id) => hasSms || id !== "messages")
     .filter((id) => id !== "approvals" || asksOwner || Object.keys(data.approvals).length > 0)
     // Cashiers receive worker names only, so this table would show wrong zeros.
     .filter((id) => id !== "workers" || actor.role === "owner")
@@ -1516,12 +1509,12 @@ export default function App() {
               {page === "setup" && (
                 <div className="ops-line">
                   <span>
-                    {freeShared ? t("Last database snapshot", "கடைசி தரவுத்தள நகல்") : t("Last server backup", "கடைசி காப்புப்பிரதி")}:{" "}
+                    {t("Last database snapshot", "கடைசி தரவுத்தள நகல்")}:{" "}
                     {data.settings.backup?.at
                       ? new Date(data.settings.backup.at).toLocaleString()
                       : t("No verified backup yet", "இன்னும் உறுதிசெய்யப்படவில்லை")}
                   </span>
-                  {freeShared && actor.role === "owner" && (
+                  {live && actor.role === "owner" && (
                     <span>
                       {t("Last backup you downloaded", "நீங்கள் கடைசியாகப் பதிவிறக்கிய நகல்")}:{" "}
                       {data.settings.backupDownload?.at
@@ -1538,7 +1531,7 @@ export default function App() {
                       {t("Export records", "பதிவிறக்கு")}
                     </button>
                   )}
-                  {freeShared && actor.role === "owner" && (
+                  {live && actor.role === "owner" && (
                     <button disabled={!online} onClick={() => act("backup")}>
                       {t("Encrypted backup", "பாதுகாக்கப்பட்ட நகல்")}
                     </button>

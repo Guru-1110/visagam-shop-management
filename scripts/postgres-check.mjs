@@ -240,12 +240,18 @@ const checks = {
       }
     }
     for (const [name, p] of Object.entries({ owner, cashier, driver })) {
-      const started = Date.now(),
-        { body } = await s.call(p, "workspace", { stamp: saved[name].stamp }),
-        took = Date.now() - started,
-        fresh = (await s.call(p, "workspace", { stamp: null })).body;
+      const took = [];
+      let body;
+      // The fastest of three, because other work on this computer only adds time.
+      for (let i = 0; i < 3; i++) {
+        const started = Date.now();
+        ({ body } = await s.call(p, "workspace", { stamp: saved[name].stamp }));
+        took.push(Date.now() - started);
+      }
+      const fresh = (await s.call(p, "workspace", { stamp: null })).body;
       assert.deepEqual(mergeView(saved[name], body), fresh, name + " has the same as a new phone");
-      assert(took < 1000, `${name}: a sync took ${took} ms`);
+      console.log(`      ${name}: a sync after 12 bills took ${took.join(", ")} ms`);
+      assert(Math.min(...took) < 500, `${name}: a sync took ${took.join(", ")} ms`);
     }
     times.sort((a, b) => a - b);
     console.log(`      saving a bill: usually ${times[6]} ms, slowest ${times[11]} ms`);

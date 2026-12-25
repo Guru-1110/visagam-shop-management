@@ -36,7 +36,6 @@ export const labels = {
   date: ["Promised date", "வாக்குறுதி தேதி"],
   limit: ["Credit limit (₹)", "கடன் வரம்பு (₹)"],
   phone: ["Verified phone", "சரிபார்த்த எண்"],
-  sms: ["Send SMS receipts", "SMS ரசீது அனுப்பு"],
   lang: ["Message language", "செய்தி மொழி"],
   start: ["Start", "தொடக்கம்"],
   end: ["End", "முடிவு"],
@@ -200,7 +199,7 @@ export const forms = {
   ],
   customer: [
     ["Customer account", "வாடிக்கையாளர் கணக்கு"],
-    [custom("customer"), cash("limit"), txt("phone", true), s("lang", languages), ck("sms")],
+    [custom("customer"), cash("limit"), txt("phone", true), s("lang", languages)],
   ],
   // Decided from the payment itself, so these have only a title.
   importCustomers: [["Customer list imported", "வாடிக்கையாளர் பட்டியல் சேர்க்கப்பட்டது"], []],
@@ -307,10 +306,6 @@ export const forms = {
       reason,
       ck("alreadyCounted"),
     ],
-  ],
-  messageRetry: [
-    ["Retry failed SMS", "SMS மீண்டும் அனுப்பு"],
-    [s("ref", "failedMessages")],
   ],
   material: [
     ["Material setup", "பொருள் பதிவு"],
@@ -634,7 +629,6 @@ export function choices(source, data, a, p = {}, ta = false) {
       ),
     openLoads: () => vals("loads").filter((x) => x.due > 0),
     outTrips: () => vals("trips").filter((x) => x.status === "Dispatched"),
-    failedMessages: () => vals("messages").filter((x) => x.status === "failed"),
     jcbs: () => vals("vehicles").filter((x) => x.kind === "JCB"),
   };
   if (["loads", "openLoads", "sentLoads"].includes(source)) {

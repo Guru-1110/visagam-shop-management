@@ -67,7 +67,6 @@ export function Message({ ask, data, updated, online, t, ta, act, onClose }) {
         limit: customer.limit / 100,
         phone: customer.phone,
         lang: customer.lang || languages[0],
-        sms: !!customer.sms,
       },
       next: { id: "message", ask },
     });

@@ -9,7 +9,5 @@ if (
     "Enter the Supabase project URL and its public sb_publishable_ key in .env.production.local.",
   );
 }
-if (env.VITE_FIREBASE_PROJECT_ID)
-  throw Error("Remove the Firebase project setting from the free deployment.");
 await build({ build: { outDir: "dist-free" } });
 await cacheBuild("dist-free");

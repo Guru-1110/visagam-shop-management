@@ -24,27 +24,24 @@ export function freeClient() {
   const invoke = (method, payload) =>
     client.functions.invoke("shop", { body: { method, payload } });
   return {
-    auth: client.auth,
-    authApi: {
-      onAuthStateChanged(auth, fn) {
-        let current;
-        return auth.onAuthStateChange((event, session) => {
-          // A renewal that fails for lack of signal also arrives without a session.
-          const id = session?.user.id || savedUser();
-          if (current !== id || event === "TOKEN_REFRESHED") {
-            current = id;
-            setTimeout(() => fn(id ? { uid: id } : null), 0);
-          }
-        });
-      },
-      async signInWithEmailAndPassword(auth, email, password) {
-        const { error } = await auth.signInWithPassword({ email, password });
-        if (error) throw error;
-      },
-      async signOut(auth) {
-        const { error } = await auth.signOut({ scope: "local" });
-        if (error && savedSession()) throw error;
-      },
+    onUser(fn) {
+      let current;
+      client.auth.onAuthStateChange((event, session) => {
+        // A renewal that fails for lack of signal also arrives without a session.
+        const id = session?.user.id || savedUser();
+        if (current !== id || event === "TOKEN_REFRESHED") {
+          current = id;
+          setTimeout(() => fn(id), 0);
+        }
+      });
+    },
+    async signIn(email, password) {
+      const { error } = await client.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    },
+    async signOut() {
+      const { error } = await client.auth.signOut({ scope: "local" });
+      if (error && savedSession()) throw error;
     },
     // Renews an expired sign-in. False means the shop cannot be reached yet.
     async ready() {
@@ -65,9 +62,9 @@ export function freeClient() {
         throw Object.assign(Error(reason?.error || error.message), {
           code:
             status === 403
-              ? "functions/permission-denied"
+              ? "not-allowed"
               : status === 422
-                ? "functions/failed-precondition"
+                ? "refused"
                 : "unavailable",
         });
       }

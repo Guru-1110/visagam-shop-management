@@ -15,7 +15,7 @@ import {
 import { forms, itemFields, labels, optionsTa, choices, typedChoices } from "./forms.js";
 import { say, sayError, told } from "./messages.js";
 import { dateLabel } from "./names.js";
-import { submit, nextReceipt, hasSms } from "./store.js";
+import { submit, nextReceipt } from "./store.js";
 export { rupees };
 const newLoad = () => "L-" + crypto.randomUUID();
 export function Modal({ title, children, onClose, wide = false }) {
@@ -56,8 +56,7 @@ export function Entry({
   onClose,
   onSaved,
 }) {
-  const [title, spec] = forms[action];
-  const fields = hasSms ? spec : spec.filter((f) => f.key !== "sms");
+  const [title, fields] = forms[action];
   const t = (en, tm) => (ta ? tm : en);
   const [values, setValues] = useState(() => {
     const v = { ...initial };
@@ -139,7 +138,7 @@ export function Entry({
       const known = key === "customer" && action === "customer" && findCustomer(data, value);
       if (known)
         Object.assign(next, {
-          limit: known.limit / 100, phone: known.phone || "", lang: known.lang || v.lang, sms: !!known.sms,
+          limit: known.limit / 100, phone: known.phone || "", lang: known.lang || v.lang,
         });
       // A bill can have several items, so the load decides which material goes.
       if (key === "load" && action === "trip")
