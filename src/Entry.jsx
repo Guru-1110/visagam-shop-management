@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X, Check, Plus } from "lucide-react";
-import { businessDay, itemAmount, maxItems, printSizes } from "../functions/ledger.js";
+import { businessDay, deliveryStop, itemAmount, maxItems, printSizes } from "../functions/ledger.js";
 import {
   billMoney,
   billTotal,
@@ -10,9 +10,11 @@ import {
   findCustomer,
   rupees,
   typedItem,
+  usedNumber,
 } from "./bills.js";
 import { forms, itemFields, labels, optionsTa, choices, typedChoices } from "./forms.js";
 import { say } from "./messages.js";
+import { dateLabel } from "./names.js";
 import { submit, nextReceipt, hasSms } from "./store.js";
 export { rupees };
 const newLoad = () => "L-" + crypto.randomUUID();
@@ -86,7 +88,7 @@ export function Entry({
       v.serial = (data.books[v.book]?.last || 0) + 1;
     if (action === "policy") {
       const { newLimit = 0, payDays = 7, printSize = printSizes[0], ...shop } = data.settings.shop || {};
-      Object.assign(v, shop, { newLimit: newLimit / 100, payDays, printSize });
+      Object.assign(v, { holdDelivery: true }, shop, { newLimit: newLimit / 100, payDays, printSize });
     }
     if (action === "jcb")
       Object.assign(v, { breaks: 0, travelMinutes: 0, distance: 0 });
@@ -181,6 +183,7 @@ export function Entry({
     (action === "sale" || action === "receipt") &&
     (f.optional || (action === "sale" && f.key === "load")) &&
     !f.pay &&
+    !f.always &&
     !(f.key === "invoiceDoc" && data.settings.shop?.requireInvoice);
   async function save(event) {
     event.preventDefault();
@@ -497,7 +500,15 @@ export function Entry({
               .filter((f) => !f.pay && !(action === "sale" && ["customer", "site", ...itemFields].includes(f.key)))
               .map((f) => drawField(f))}
           </div>
-          {delivery !== "clear" && <PaymentMark state={delivery} t={t} />}
+          {delivery !== "clear" && <PaymentMark state={delivery} t={t} ta={ta} />}
+          {action === "receipt" && values.mode !== "Cash" && (
+            <>
+              <UsedNumber found={usedNumber(data, workspace.queue, values.bankRef)} {...{ data, t, ta }} />
+              <p className="callout">
+                {t("This payment stays “Not verified” until the owner or deputy checks it.", "உரிமையாளர் அல்லது துணைப் பொறுப்பாளர் பார்க்கும் வரை இந்தப் பணம் “சரிபார்க்கவில்லை” என இருக்கும்.")}
+              </p>
+            </>
+          )}
           {["sale", "receipt"].includes(action) && (
             <button
               type="button"
@@ -523,6 +534,7 @@ export function Entry({
           {bill && (
             <>
               <div className="form-grid">{shown.filter((f) => f.pay).map((f) => drawField(f))}</div>
+              {bill.digital > 0 && <UsedNumber found={usedNumber(data, workspace.queue, values.bankRef)} {...{ data, t, ta }} />}
               <BillNotes {...{ bill, credit, asks, actor, values, update, t, ta, jcb: action === "jcb" }} />
             </>
           )}
@@ -573,13 +585,12 @@ export function Badge({ value, ta }) {
     Returned: "திரும்பியது",
     Reversed: "ரத்து",
     Verified: "சரிபார்த்தது",
-    Pending: "காத்திருப்பு",
+    "Not received": "வரவில்லை",
     Open: "திறந்துள்ளது",
     Final: "முடிந்தது",
     Provisional: "தற்காலிகம்",
     "Not verified": "சரிபார்க்கவில்லை",
     "Do not deliver": "விநியோகிக்க வேண்டாம்",
-    "May deliver": "விநியோகிக்கலாம்",
     Waiting: "காத்திருக்கிறது",
     Approved: "ஏற்கப்பட்டது",
     Refused: "மறுக்கப்பட்டது",
@@ -591,48 +602,84 @@ export function Badge({ value, ta }) {
     </span>
   );
 }
-// What the owner or deputy can do with bank money that is not verified.
-export function PaymentActions({ receipt, load, state, waiting, actor, t, ta, act }) {
-  const owner = actor.role === "owner";
+// What the owner or deputy can do with bank money that is not verified. "Verified" is one tap.
+// "Not received", and a number that was used before, ask once more.
+export function PaymentActions({ receipt, load, state, t, ta, act }) {
+  const [ask, setAsk] = useState(""),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  async function decide(type, p) {
+    setBusy(true);
+    setError("");
+    try {
+      await submit(type, { ref: receipt.id, ...p });
+      setAsk("");
+    } catch (e) {
+      setError(say(e.message, ta));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const missing = ask === "missing";
   return (
-    <div className="row-actions">
-      {receipt && (
-        <button onClick={() => act("verify", { initial: { ref: receipt.id, bankRef: receipt.bankRef } })}>
-          {t("Verify", "சரிபார்")}
-        </button>
+    <>
+      {ask ? (
+        <div className="callout" role="alertdialog">
+          {missing
+            ? t("The money did not come? The bill stays unpaid.", "பணம் வரவில்லையா? பில் செலுத்தாததாக இருக்கும்.")
+            : t("The same number was used for another payment. Did the money come twice in the bank?", "இதே எண் வேறு ஒரு பணத்திற்கும் உள்ளது. வங்கியில் பணம் இரண்டு முறை வந்ததா?")}
+          <div className="row-actions">
+            <button disabled={busy} onClick={() => (missing ? decide("notReceived") : decide("verify", { again: true }))}>
+              {missing ? t("Yes, not received", "ஆம், வரவில்லை") : t("Yes, verified", "ஆம், வந்தது")}
+            </button>
+            <button disabled={busy} onClick={() => setAsk("")}>{t("Go back", "திரும்பு")}</button>
+          </div>
+        </div>
+      ) : (
+        <div className="row-actions">
+          {receipt && (
+            <>
+              <button className="yes" disabled={busy} onClick={() => (receipt.sameRef ? setAsk("same") : decide("verify"))}>
+                {t("Verified", "பணம் வந்தது")}
+              </button>
+              <button disabled={busy} onClick={() => setAsk("missing")}>{t("Not received", "வரவில்லை")}</button>
+            </>
+          )}
+          {load && state !== "clear" && (
+            <button disabled={busy} onClick={() => act("allowDelivery", { initial: { ref: load.id, dueDate: load.dueDate } })}>
+              {forms.allowDelivery[0][ta ? 1 : 0]}
+            </button>
+          )}
+        </div>
       )}
-      {receipt && owner && !waiting && (
-        <button
-          onClick={() =>
-            act("reverseReceipt", {
-              initial: { ref: receipt.id, reason: t("Money not received", "பணம் வரவில்லை") },
-            })
-          }
-        >
-          {t("Not received", "வரவில்லை")}
-        </button>
-      )}
-      {owner && state !== "clear" && (
-        <button onClick={() => act("allowDelivery", { initial: { ref: load.id, dueDate: load.dueDate } })}>
-          {forms.allowDelivery[0][ta ? 1 : 0]}
-        </button>
-      )}
-    </div>
+      {error && <p role="alert" className="form-error">{error}</p>}
+    </>
   );
 }
-export const PaymentMark = ({ state, t }) =>
-  state === "hold" ? (
-    <p className="void-mark">
-      {t("Payment not verified. Do not deliver yet", "பணம் சரிபார்க்கப்படவில்லை. இன்னும் விநியோகிக்க வேண்டாம்")}
-    </p>
+export const PaymentMark = ({ state, t, ta }) =>
+  deliveryStop(state) ? (
+    <p className="void-mark">{say(deliveryStop(state), ta)}</p>
   ) : (
     <p className="callout">
       {t(
-        "Payment not verified. Delivery is allowed because the customer’s credit limit covers it.",
-        "பணம் சரிபார்க்கப்படவில்லை. வாடிக்கையாளரின் கடன் வரம்புக்குள் இருப்பதால் விநியோகிக்கலாம்.",
+        "Payment not verified. The shop settings allow delivery before it is verified.",
+        "பணம் சரிபார்க்கப்படவில்லை. சரிபார்க்கும் முன் விநியோகிக்கக் கடை அமைப்பு அனுமதிக்கிறது.",
       )}
     </p>
   );
+// The same number twice can be one payment shown two times.
+export function UsedNumber({ found, data, t, ta }) {
+  if (!found) return null;
+  // A payment still waiting on this phone is an entry, not a receipt.
+  const r = found.p ? { ...found.p, day: found.day, amount: found.p.digital || found.p.amount } : found;
+  return (
+    <p className="callout number-used" role="alert">
+      <b>{t("This number was used before.", "இந்த எண் முன்பே பயன்படுத்தப்பட்டது.")}</b>{" "}
+      {[data.customers[r.customer]?.name || r.customer, rupees(r.amount), dateLabel(r.day, ta)].join(" · ")}.{" "}
+      {t("Check that this is a new payment.", "இது புதிய பணமா எனச் சரிபார்க்கவும்.")}
+    </p>
+  );
+}
 // Says what happens to the money that is not in the drawer yet.
 function BillNotes({ bill, credit, asks, actor, values, update, t, ta, jcb }) {
   const { unpaid, digital, advance, needsOwner, warn } = bill,

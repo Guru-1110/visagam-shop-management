@@ -200,7 +200,7 @@ export async function counter(name, role = "cashier", ready) {
 }
 export const cash = "Cash received now (₹) · optional",
   bank = "UPI or Bank received (₹) · optional",
-  reference = "UPI or bank reference",
+  reference = "UPI or bank reference · optional",
   phoneBox = "Customer’s phone number";
 export const of = (table, customer) =>
   Object.values(shop.table(table)).filter((x) => x.customer === customer);

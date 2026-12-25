@@ -1,11 +1,11 @@
 import React, { useState } from "react";
-import { businessDay, roles, waitingAmount } from "../functions/ledger.js";
-import { creditGivenOn, deliveryFor, waitingFor } from "./bills.js";
+import { businessDay, deliveryStop, roles, waitingAmount } from "../functions/ledger.js";
+import { creditGivenOn, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { itemText, optionsTa } from "./forms.js";
 import { say } from "./messages.js";
 import { dateLabel, deviceName, personName } from "./names.js";
 import { submit } from "./store.js";
-import { Badge, Modal, PaymentActions, rupees } from "./Entry.jsx";
+import { Badge, Modal, PaymentActions, UsedNumber, rupees } from "./Entry.jsx";
 
 // A bill on credit that waits for the owner, or the record of what the owner decided.
 export function Approval({ row, data, actor, t, ta, act, onSaved, onClose }) {
@@ -15,6 +15,7 @@ export function Approval({ row, data, actor, t, ta, act, onSaved, onClose }) {
     customer = data.customers[w.customer],
     receipts = Object.values(data.receipts),
     waiting = w.status === "waiting",
+    neverCame = receipts.some((r) => r.id === w.id + "-bank" && r.notReceived),
     amount = waiting ? waitingAmount(w, receipts) : w.amount,
     dues = Object.values(data.loads)
       .filter((l) => l.customer === w.customer && l.id !== bill.load)
@@ -51,7 +52,10 @@ export function Approval({ row, data, actor, t, ta, act, onSaved, onClose }) {
     [t("Material", "பொருள்"), (bill.items || [bill]).map((x) => <div key={x.load}>{itemText(x, ta)}</div>)],
     [t("Bill total", "பில் மொத்தம்"), rupees(w.total)],
     w.paid > 0 && [t("Cash received", "பெற்ற ரொக்கம்"), rupees(w.paid)],
-    w.digital > 0 && [t("UPI or Bank received", "யூபிஐ / வங்கி மூலம் பெற்றது"), rupees(w.digital)],
+    w.digital > 0 && [
+      t("UPI or Bank received", "யூபிஐ / வங்கி மூலம் பெற்றது"),
+      rupees(w.digital) + (neverCame ? " · " + t("not received", "வரவில்லை") : ""),
+    ],
     [
       waiting ? t("To pay later", "பிறகு செலுத்த வேண்டியது") : t("Amount decided", "முடிவு செய்த தொகை"),
       <b>{rupees(amount)}</b>,
@@ -98,7 +102,7 @@ export function Approval({ row, data, actor, t, ta, act, onSaved, onClose }) {
                 "Approving allows this bill only. The credit limit does not change.",
                 "இந்த பில்லுக்கு மட்டுமே அனுமதி. கடன் வரம்பு மாறாது.",
               )}
-              {w.digital > 0 && !bill.job &&
+              {w.digital > 0 && !neverCame && !bill.job &&
                 " " +
                   t(
                     "The UPI or bank money must still be verified before delivery.",
@@ -191,8 +195,6 @@ export function CreditToday({ data, t, ta, act }) {
 
 // Every UPI and Bank payment that nobody has found in the bank yet, one card each.
 export function UnverifiedList({ rows, data, actor, t, ta, act }) {
-  const day = (d) =>
-    new Intl.DateTimeFormat(ta ? "ta-IN" : "en-IN", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(d));
   return (
     <ul className="verify-list">
       {rows.map((r) => {
@@ -207,30 +209,49 @@ export function UnverifiedList({ rows, data, actor, t, ta, act }) {
             </div>
             <div className="verify-line">
               <span>
-                {ta ? optionsTa[r.mode] : r.mode} · {r.bankRef}
+                {ta ? optionsTa[r.mode] : r.mode} · {r.bankRef || t("No reference number", "எண் இல்லை")}
               </span>
-              <span>
-                {day(r.day)} · {personName(data, r.collector, ta)}
-              </span>
+              <span>{r.at ? time(r.at, ta) : dateLabel(r.day, ta)}</span>
             </div>
             <div className="verify-line">
               <span>
-                {r.book}-{r.serial}
+                {t("Receipt", "ரசீது")} {r.book}-{r.serial}
                 {load && " · " + t("Bill", "பில்") + " " + load.bill}
               </span>
-              {waiting ? (
-                <Badge ta={ta} value="Waiting" />
-              ) : (
-                state !== "clear" && <Badge ta={ta} value={state === "hold" ? "Do not deliver" : "May deliver"} />
-              )}
+              <span>{t("Entered by", "பதிவு செய்தவர்")} {personName(data, r.collector, ta)}</span>
             </div>
+            {waiting ? (
+              <div><Badge ta={ta} value="Waiting" /></div>
+            ) : (
+              deliveryStop(state) && <div><Badge ta={ta} value="Do not deliver" /></div>
+            )}
+            {r.sameRef && <UsedNumber found={data.receipts[r.sameRef]} {...{ data, t, ta }} />}
             {roles.verify.includes(actor.role) && (
-              <PaymentActions {...{ receipt: r, load, state, waiting, actor, t, ta, act }} />
+              <PaymentActions {...{ receipt: r, load, state, t, ta, act }} />
             )}
           </li>
         );
       })}
       {!rows.length && <li className="empty">{t("All payments are verified", "எல்லாப் பணமும் சரிபார்க்கப்பட்டது")}</li>}
     </ul>
+  );
+}
+// On the owner's and the deputy's home page. The oldest payment comes first.
+export function ToVerify({ data, actor, t, ta, act, onAll }) {
+  const list = unverified(data).sort((a, b) => a.seq - b.seq),
+    shown = list.slice(0, 5);
+  return (
+    <section className="panel table-panel to-verify">
+      <div className="panel-heading">
+        <h2>
+          {t("Payments to verify", "சரிபார்க்க வேண்டிய பணம்")} · {list.length}
+          {list.length > 0 && ` · ${rupees(list.reduce((n, r) => n + r.amount, 0))}`}
+        </h2>
+      </div>
+      <UnverifiedList {...{ rows: shown, data, actor, t, ta, act }} />
+      {list.length > shown.length && (
+        <button className="text-btn" onClick={onAll}>{t("See all payments", "எல்லாவற்றையும் பார்")}</button>
+      )}
+    </section>
   );
 }

@@ -4,12 +4,13 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Check, Printer, X } from "lucide-react";
 import {
-  billItems, businessDay, itemAmount, jcbWork, printSizes, roles, saleTotal, slipCode,
+  billItems, businessDay, deliveryStop, holdsDelivery, itemAmount, jcbWork, printSizes, roles, saleTotal, slipCode,
 } from "../functions/ledger.js";
 import { billOf, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { Modal, PaymentActions, PaymentMark, rupees } from "./Entry.jsx";
 import { SendButton, maySend } from "./Dues.jsx";
 import { optionsTa } from "./forms.js";
+import { say } from "./messages.js";
 import { cancelToTell } from "./reminders.js";
 import { personName } from "./names.js";
 import { submit } from "./store.js";
@@ -198,7 +199,7 @@ export function PrintBill({ row, data, queue, ta, actor, act, auto, onClose, onC
     paid = row.cancelled ? 0 : total - due;
   const heads = lines.filter((x) => !x.part),
     checks = heads.map((x) => deliveryFor(data, x)),
-    state = ["hold", "warn"].find((x) => checks.includes(x)),
+    state = ["hold", "unpaid", "warn"].find((x) => checks.includes(x)),
     held = heads[checks.indexOf(state)];
   // Bank money on this bill that nobody has found in the bank yet.
   const pending = unverified(data).filter((r) => !row.cancelled && lines.some((x) => x.id === r.target)),
@@ -214,17 +215,17 @@ export function PrintBill({ row, data, queue, ta, actor, act, auto, onClose, onC
       rows={lines}
       marks={[
         row.cancelled && t("CANCELLED", "ரத்து செய்யப்பட்டது"),
-        state === "hold"
-          ? t("Payment not verified. Do not deliver yet", "பணம் சரிபார்க்கப்படவில்லை. இன்னும் விநியோகிக்க வேண்டாம்")
-          : (state || pending.length > 0) && t("Payment not verified", "பணம் சரிபார்க்கப்படவில்லை"),
+        say(deliveryStop(state), ta) ||
+          (pending.length > 0 && t("Payment not verified", "பணம் சரிபார்க்கப்படவில்லை")),
       ]}
       tools={
         (state === "warn" || ((state || pending.length > 0) && roles.verify.includes(actor.role))) && (
           <>
-            {state === "warn" && <PaymentMark state={state} t={t} />}
-            {roles.verify.includes(actor.role) && (
-              <PaymentActions {...{ receipt: pending[0], load: held, state: state || "clear", actor, t, ta, act }} />
-            )}
+            {state === "warn" && <PaymentMark {...{ state, t, ta }} />}
+            {roles.verify.includes(actor.role) &&
+              (pending.length ? pending : [undefined]).map((receipt, i) => (
+                <PaymentActions key={receipt?.id || i} {...{ receipt, load: !i && held, state: state || "clear", t, ta, act }} />
+              ))}
           </>
         )
       }
@@ -299,7 +300,8 @@ export function PrintReceipt({ row, data, queue, actor, act, ta, auto, onClose, 
       kind="receipt"
       rows={[row]}
       marks={[
-        row.reversed && t("CANCELLED", "ரத்து செய்யப்பட்டது"),
+        row.reversed &&
+          (row.notReceived ? t("PAYMENT NOT RECEIVED", "பணம் வரவில்லை") : t("CANCELLED", "ரத்து செய்யப்பட்டது")),
         !row.reversed && !row.verified && t("Payment not verified", "பணம் சரிபார்க்கப்படவில்லை"),
       ]}
       tools={
@@ -365,7 +367,10 @@ export function PrintSlip({ event, data, queue, ta, auto, onClose }) {
     cash = p.paid || 0,
     due = total - cash,
     later = p.payLater && !p.reserve && !p.approve,
-    wait = event.type === "sale" ? " " + t("Do not deliver yet", "இன்னும் விநியோகிக்க வேண்டாம்") : "";
+    noDelivery = t("Do not deliver yet", "இன்னும் விநியோகிக்க வேண்டாம்"),
+    sale = event.type === "sale",
+    hold = sale && holdsDelivery(data.settings.shop) ? " " + noDelivery : "",
+    asks = sale && data.settings.shop?.askOwner;
   return (
     <PaperModal
       {...{ data, queue, t, auto, onClose }}
@@ -374,8 +379,8 @@ export function PrintSlip({ event, data, queue, ta, auto, onClose }) {
       rows={[event]}
       marks={[
         t("Not a final bill", "இது இறுதி பில் அல்ல"),
-        p.digital > 0 && t("Payment not verified.", "பணம் சரிபார்க்கப்படவில்லை.") + wait,
-        later && t("Credit not confirmed yet.", "கடன் இன்னும் உறுதியாகவில்லை.") + wait,
+        p.digital > 0 && t("Payment not verified.", "பணம் சரிபார்க்கப்படவில்லை.") + hold,
+        later && asks && t("Credit not confirmed yet.", "கடன் இன்னும் உறுதியாகவில்லை.") + " " + noDelivery,
       ]}
     >
       <h2>{t("Provisional slip", "தற்காலிக சீட்டு")}</h2>

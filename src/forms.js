@@ -1,5 +1,6 @@
-import { closedDifference, languages, printSizes } from "../functions/ledger.js";
-import { billMoney, billsOf, deliveryFor, unverified, waitingFor } from "./bills.js";
+import { closedDifference, deliveryStop, languages, printSizes } from "../functions/ledger.js";
+import { billMoney, billsOf, deliveryFor, waitingFor } from "./bills.js";
+import { say } from "./messages.js";
 import { deviceName, personName, withNames } from "./names.js";
 // Labels are shared by the forms, tables and receipt print view.
 export const labels = {
@@ -25,7 +26,7 @@ export const labels = {
   amount: ["Amount (₹)", "தொகை (₹)"],
   mode: ["Payment method", "பணம் செலுத்தும் முறை"],
   target: ["Apply to bill", "எந்த பில்லுக்கு வரவு"],
-  bankRef: ["Bank reference", "வங்கி பரிவர்த்தனை எண்"],
+  bankRef: ["UPI or bank reference", "யூபிஐ / வங்கி எண்"],
   from: ["Cash held by", "பணம் வைத்திருப்பவர்"],
   ref: ["Reference", "குறிப்பு எண்"],
   kind: ["Category", "வகை"],
@@ -80,6 +81,7 @@ export const labels = {
   newLimit: ["Credit limit for new customers (₹)", "புதிய வாடிக்கையாளருக்குக் கடன் வரம்பு (₹)"],
   printSize: ["Print size for bills and receipts", "பில் மற்றும் ரசீது அச்சு அளவு"],
   payDays: ["Days to pay for Pay later", "பிறகு செலுத்த நாட்கள்"],
+  holdDelivery: ["Hold delivery until payment is verified", "பணம் சரிபார்க்கும் வரை விநியோகத்தை நிறுத்து"],
   askOwner: ["Ask the owner before giving credit", "கடன் தரும் முன் உரிமையாளரிடம் கேள்"],
   costType: ["Vehicle expense type", "வாகன செலவு வகை"],
   closedShort: [
@@ -151,7 +153,7 @@ const payment = [
   pay(cash("paid", true)),
   pay(cash("digital", true)),
   pay(s("digitalMode", ["UPI", "Bank"]), byBank),
-  pay(txt("bankRef"), byBank, ["UPI or bank reference", "யூபிஐ / வங்கி எண்"]),
+  pay(txt("bankRef", true), byBank),
   pay(s("book", "myBooks"), (p) => Number(p.paid) > 0 || byBank(p)),
   pay(txt("phone"), (p, data) => p.payLater && billMoney(p, data).needsPhone, phoneLabel),
   pay(dt("dueDate"), (p, data) => p.payLater && billMoney(p, data).unpaid > 0),
@@ -193,17 +195,16 @@ export const forms = {
       s("mode", ["Cash", "UPI", "Bank"]),
       ...receiptFields,
       s("target", "customerBills", true),
-      txt("bankRef", false, (p) => p.mode !== "Cash"),
+      { ...txt("bankRef", true, (p) => p.mode !== "Cash"), always: true },
     ],
   ],
   customer: [
     ["Customer account", "வாடிக்கையாளர் கணக்கு"],
     [custom("customer"), cash("limit"), txt("phone", true), s("lang", languages), ck("sms")],
   ],
-  verify: [
-    ["Verify bank payment", "வங்கி வரவு சரிபார்"],
-    [s("ref", "unverified"), txt("bankRef")],
-  ],
+  // Decided from the payment itself, so these have only a title.
+  verify: [["Payment verified", "பணம் சரிபார்க்கப்பட்டது"], []],
+  notReceived: [["Payment not received", "பணம் வரவில்லை"], []],
   handover: [
     ["Confirm handover", "பணம் ஒப்படைப்பு"],
     [s("from", "custody"), cash("amount")],
@@ -259,12 +260,15 @@ export const forms = {
     [{ ...s("ref", "keptMoney"), label: receiptLabel }],
   ],
   allowDelivery: [
-    ["Approve as credit", "கடனாக ஏற்றுக்கொள்"],
+    ["Allow on credit", "கடனாக அனுமதி"],
     [
       { ...s("ref", "unverifiedBills"), label: billLabel },
       dt("dueDate"),
       {
-        ...txt("phone", false, (p, data) => !data.customers[data.loads[p.ref]?.customer]?.phone),
+        ...txt("phone", false, (p, data) => {
+          const c = data.customers[data.loads[p.ref]?.customer];
+          return !c?.phone && !c?.hasPhone;
+        }),
         label: phoneLabel,
       },
     ],
@@ -459,6 +463,7 @@ export const forms = {
       cash("newLimit"),
       n("payDays"),
       s("printSize", printSizes),
+      ck("holdDelivery"),
       ck("askOwner"),
       ck("requireInvoice"),
       ck("requireTransport"),
@@ -590,7 +595,6 @@ export function choices(source, data, a, p = {}, ta = false) {
     ]);
   named.reversible = () =>
     receipts(vals("receipts").filter((x) => !x.reversed && !x.refunded), "amount");
-  named.unverified = () => receipts(unverified(data), "amount", (r) => r.mode + " " + r.bankRef);
   // Money for a bill that still waits cannot be given back yet.
   named.advances = () =>
     receipts(
@@ -645,8 +649,7 @@ export function choices(source, data, a, p = {}, ta = false) {
       .filter(x => !p.customer || x.customer === p.customer)
       .map(x => [x.id, [x.bill, data.customers[x.customer]?.name || x.customer,
         x.material, x.site, x.id.slice(-6),
-        source === "loads" && deliveryFor(data, x) === "hold" &&
-          (ta ? "பணம் சரிபார்க்கவில்லை" : "Payment not verified"),
+        source === "loads" && say(deliveryStop(deliveryFor(data, x)), ta),
       ].filter(Boolean).join(" · ")]);
   }
   return (map[source] ? map[source]() : vals(source)).map((x) => [

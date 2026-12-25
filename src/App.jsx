@@ -76,7 +76,7 @@ import { dateLabel, deviceName, personName, roleName, withNames } from "./names.
 import { Badge, Entry, Modal, rupees } from "./Entry.jsx";
 import { PrintBill, PrintReceipt, PrintSlip, SavedPanel } from "./Paper.jsx";
 import { Reconcile, Statement, OpeningImport } from "./Reconcile.jsx";
-import { Approval, CreditToday, UnverifiedList } from "./Approval.jsx";
+import { Approval, CreditToday, ToVerify, UnverifiedList } from "./Approval.jsx";
 import { Dues, Message, maySend } from "./Dues.jsx";
 import { openedBefore } from "./reminders.js";
 import "./style.css";
@@ -105,7 +105,6 @@ const menus = {
     "receipt",
     "assignCollector",
     "handover",
-    "verify",
     "payout",
     "refund",
     "useAdvance",
@@ -378,6 +377,9 @@ function Dashboard({ data, ta, t, go, act, actor }) {
             ))}
         </section>
       </div>
+      {roles.verify.includes(actor.role) && (
+        <ToVerify {...{ data, actor, t, ta, act }} onAll={() => go("collections", "unverified")} />
+      )}
       {actor.role === "owner" && <CreditToday {...{ data, t, ta, act }} />}
       <section className="panel table-panel">
         <div className="panel-heading">
@@ -560,7 +562,7 @@ function columns(table, data, ta) {
         "நிலை",
         (r) => (
           <Badge
-            value={r.reversed ? "Reversed" : r.verified ? "Verified" : "Pending"}
+            value={r.notReceived ? "Not received" : r.reversed ? "Reversed" : r.verified ? "Verified" : "Not verified"}
             ta={ta}
           />
         ),
@@ -1218,7 +1220,7 @@ export default function App() {
   const openDayList = daysNotClosed(data),
     waiting = waitingBills(data),
     toVerify = unverified(data);
-  const openTab = (id, name) => {
+  const openTab = (id, name = "") => {
     go(id);
     T(name);
   };
@@ -1393,7 +1395,7 @@ export default function App() {
               <button onClick={() => openTab("sales", "approvals")}>{t("See bills", "பில்களைப் பார்")}</button>
             </div>
           )}
-          {roles.verify.includes(actor.role) && toVerify.length > 0 && table !== "unverified" && (
+          {roles.verify.includes(actor.role) && toVerify.length > 0 && page !== "overview" && table !== "unverified" && (
             <div className="notice">
               <span>
                 {t("UPI and Bank payments to verify:", "சரிபார்க்க வேண்டிய யூபிஐ / வங்கிப் பணம்:")}{" "}
@@ -1435,7 +1437,7 @@ export default function App() {
               actor={actor}
               t={t}
               ta={ta}
-              go={go}
+              go={openTab}
               act={act}
             />
           ) : (

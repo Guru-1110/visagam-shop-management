@@ -1,5 +1,6 @@
 import {
   businessDay,
+  deliveryStop,
   emptyData,
   billItems,
   memoryStore,
@@ -290,8 +291,8 @@ function localCheck(data, queue, e) {
     }
   }
   const load = e.type === "trip" && e.offline && data.loads[e.p.load];
-  if (load && deliveryFor(data, load) === "hold")
-    throw Error("Payment not verified. Do not deliver yet");
+  const stop = load && deliveryStop(deliveryFor(data, load));
+  if (stop) throw Error(stop);
   if (e.type === "trip" && e.offline && e.p.route === "Godown → customer") {
     const r = data.stockHolds[e.p.reserve];
     const used = queue

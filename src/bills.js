@@ -1,10 +1,12 @@
 // What the screens show about credit and unverified money. The rules are in the ledger.
 import {
   advanceFor,
+  bankNumber,
   businessDay,
   creditAllowed,
   creditFor,
   deliveryState,
+  holdsDelivery,
   jcbWork,
   openDays,
   saleTotal,
@@ -35,7 +37,7 @@ export function billsOf(data) {
 export function billStatus(data, load) {
   const bill = load.lines ? load : billOf(data, load);
   if (bill.cancelled) return "Cancelled";
-  if (deliveryFor(data, bill) !== "clear") return "Not verified";
+  if (["hold", "warn"].includes(deliveryFor(data, bill))) return "Not verified";
   return bill.due === 0 ? "Paid" : bill.due < bill.total ? "Partial" : "Due";
 }
 export const daysFrom = (n) => businessDay(new Date(Date.now() + n * 86400000));
@@ -104,27 +106,42 @@ export function billMoney(v, data) {
     needsPhone: unpaid > 0 && !customer?.phone && !customer?.hasPhone,
     warn,
     needsOwner: warn && !!shop.askOwner,
-    // Bank money may leave the shop as credit only when the limit covers it as well.
-    holdsDelivery: !isJcb(v) && digital > 0 && !creditAllowed(credit, unpaid + digital),
+    holdsDelivery: !isJcb(v) && digital > 0 && holdsDelivery(shop),
   };
 }
 export const deliveryFor = (data, load) =>
   deliveryState(
     load,
     {
-      customer: data.customers[load.customer],
       loads: ofCustomer(data, "loads", load.customer),
-      receipt: data.receipts[load.awaiting],
-      reservations: ofCustomer(data, "reservations", load.customer),
+      receipts: ofCustomer(data, "receipts", load.customer),
     },
-    businessDay(),
+    data.settings.shop,
   );
 // The credit given on one day, newest first. A cancelled bill gives none.
 export const creditGivenOn = (data, day) =>
   rows(data, "loads")
-    .filter((l) => l.day === day && l.granted > 0 && !l.cancelled)
-    .map((l) => ({ id: l.id, bill: l.bill, customer: l.customer, amount: l.granted, dueDate: l.dueDate, by: l.by, at: l.at }))
+    .filter((l) => !l.cancelled)
+    .flatMap((l) => {
+      const row = (amount, dueDate, by, at) => ({ id: l.id, bill: l.bill, customer: l.customer, amount, dueDate, by, at });
+      return [
+        l.day === day && l.granted > 0 && row(l.granted, l.dueDate, l.by, l.at),
+        // Bank money that was allowed on credit later. It is credit only while it is not paid.
+        l.release && l.due > (l.granted || 0) && businessDay(new Date(l.release.at)) === day &&
+          row(l.release.amount, l.release.dueDate, l.release.by, l.release.at),
+      ];
+    })
+    .filter(Boolean)
     .sort((a, b) => b.at - a.at);
+// An earlier payment with the same UPI or Bank number, sent or still waiting on this phone.
+export function usedNumber(data, queue, typed) {
+  const ref = bankNumber(typed);
+  if (!ref) return undefined;
+  return (
+    rows(data, "receipts").find((r) => !r.reversed && bankNumber(r.bankRef) === ref) ||
+    queue.find((e) => e.state !== "rejected" && bankNumber(e.p.bankRef) === ref)
+  );
+}
 export const unverified = (data) =>
   rows(data, "receipts").filter((r) => !r.verified && !r.reversed);
 export const waitingBills = (data) =>

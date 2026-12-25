@@ -166,9 +166,8 @@ const checks = {
     await page.locator(".notice").filter({ hasText: "UPI and Bank payments to verify" }).getByRole("button").click();
     const card = page.locator(".verify-list li").filter({ hasText: "Valli" });
     await card.getByText("Do not deliver").waitFor();
-    await card.getByRole("button", { name: "Verify" }).click();
-    assert.equal(await o.box("Bank reference").inputValue(), "UTR-VALLI");
-    await o.save();
+    await card.getByText("UTR-VALLI").waitFor();
+    await card.getByRole("button", { name: "Verified", exact: true }).click();
     await card.waitFor({ state: "detached" });
     assert.equal(shop.table("loads")[load.id].due, 0);
     await send();

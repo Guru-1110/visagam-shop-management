@@ -164,9 +164,13 @@ const checks = {
     await page.locator("tbody tr").filter({ hasText: "Valli Homes" }).getByRole("button", { name: /View details/ }).click();
     await dialog.getByText("Payment not verified. Do not deliver yet").waitFor();
     assert.equal(await dialog.getByText("GSTIN").count(), 0, "GSTIN shows only when it is set");
-    await dialog.getByRole("button", { name: "Verify" }).click();
-    await dialog.getByRole("button", { name: "Save entry" }).click();
-    await dialog.waitFor({ state: "hidden" });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await go(page, "Overview");
+    const card = page.locator(".to-verify li").filter({ hasText: "Valli Homes" });
+    await page.getByText("Payments to verify · 1").waitFor();
+    await card.getByRole("button", { name: "Verified", exact: true }).click();
+    await page.getByText("Payments to verify · 0").waitFor();
+    await go(page, "Sales & bills");
     await page.locator("tbody tr").filter({ hasText: "Valli Homes" }).getByText("Paid").waitFor();
     assert.deepEqual(v.errors, []);
   },

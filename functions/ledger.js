@@ -11,6 +11,7 @@ export const roles = {
   sale: ["cashier", "owner"],
   receipt: ["driver", "cashier", "owner"],
   verify: ["owner", "deputy"],
+  notReceived: ["owner", "deputy"],
   handover: ["owner", "deputy"],
   payout: ["owner", "cashier"],
   promise: ["owner", "cashier"],
@@ -39,7 +40,7 @@ export const roles = {
   reverseReceipt: ["owner"],
   approveBill: ["owner"],
   refuseBill: ["owner"],
-  allowDelivery: ["owner"],
+  allowDelivery: ["owner", "deputy"],
   useAdvance: ["owner"],
   printed: ["owner", "deputy", "cashier", "driver"],
   reminder: ["owner"],
@@ -387,32 +388,35 @@ export function creditFor(customer, loads, reservations, day) {
 }
 export const creditAllowed = (credit, amount) =>
   credit.free >= amount && !credit.overdue && !credit.approved;
-// Bank money on a bill counts as unpaid until it is verified. "clear": deliver.
-// "warn": deliver, because the customer's limit covers it. "hold": do not deliver.
-export function deliveryState(item, { customer, loads, receipt, reservations }, day) {
-  // Unverified money on a bill holds all its items. JCB work is not delivered.
+// Goods wait for bank money until it is verified, unless the owner turns this off.
+export const holdsDelivery = (settings) => settings?.holdDelivery !== false;
+// Bank money on a bill counts as unpaid until it is verified. "clear": deliver. "hold": wait until
+// it is verified. "warn": deliver, the owner does not hold goods for it. "unpaid": the money never
+// came, so wait until the bill is paid another way or allowed on credit.
+export function deliveryState(item, { loads, receipts }, settings) {
+  // The money of a bill holds all its items. JCB work is not delivered.
   const load = loads.find((l) => l.id === item.part) || item;
   if (!load.awaiting || load.cancelled || load.release || load.working) return "clear";
-  if (receipt?.verified && !receipt.reversed) return "clear";
-  const risk = Math.max(0, load.due - (load.granted || 0));
-  if (!risk) return "clear";
-  const rest = loads.map((l) => (l.id === load.id ? { ...l, due: l.due - risk } : l));
-  return creditAllowed(creditFor(customer, rest, reservations, day), risk) ? "warn" : "hold";
+  if (load.due <= (load.granted || 0)) return "clear";
+  if (receipts.some((r) => r.target === load.id && !r.verified && !r.reversed))
+    return holdsDelivery(settings) ? "hold" : "warn";
+  const first = receipts.find((r) => r.id === load.awaiting);
+  return first?.verified && !first.reversed ? "clear" : "unpaid";
 }
-async function deliveryOf(db, item, day) {
-  const load = await headOf(db, item);
-  const where = (t) => db.where(t, "customer", load.customer);
-  return deliveryState(
-    load,
-    {
-      customer: await db.get("customers", load.customer),
-      loads: await where("loads"),
-      receipt: load.awaiting && (await db.get("receipts", load.awaiting)),
-      reservations: await where("reservations"),
-    },
-    day,
-  );
+// Why goods may not leave now. Empty when they may.
+export const deliveryStop = (state) =>
+  state === "hold"
+    ? "Payment not verified. Do not deliver yet"
+    : state === "unpaid"
+      ? "Payment not received. Do not deliver yet"
+      : "";
+async function deliveryOf(db, item, settings) {
+  const load = await headOf(db, item),
+    receipts = await db.where("receipts", "customer", load.customer);
+  return deliveryState(load, { loads: [load], receipts }, settings);
 }
+// The number of a UPI or Bank payment, written the same way every time so it can be compared.
+export const bankNumber = (v) => note(v).replace(/\s+/g, "").toUpperCase();
 // Cash that came into the drawer on the days after this one.
 const laterCash = async (db, day) =>
   sum((await db.all("days")).filter((d) => d.id > day), "cash");
@@ -694,6 +698,7 @@ export async function post(db, e, actor, now = Date.now()) {
         newLimit: money(p.newLimit ?? policy.newLimit ?? 0),
         payDays: payDays(p.payDays ?? policy.payDays ?? 7),
         askOwner: !!(p.askOwner ?? policy.askOwner),
+        holdDelivery: !!(p.holdDelivery ?? policy.holdDelivery ?? true),
         printSize: option(p.printSize ?? policy.printSize ?? printSizes[0], printSizes),
       });
       break;
@@ -995,12 +1000,7 @@ export async function post(db, e, actor, now = Date.now()) {
       const paid = money(p.paid || 0),
         digital = money(p.digital || 0);
       assert(paid + digital <= total, "Payment exceeds bill");
-      if (digital) {
-        option(p.digitalMode, ["UPI", "Bank"]);
-        assert(note(p.bankRef), "Enter the UPI or bank reference");
-        const used = await db.get("refs", key("bank", name(p.bankRef)));
-        if (used && !used.released) return refuse("Bank reference already used");
-      }
+      if (digital) option(p.digitalMode, ["UPI", "Bank"]);
       // Only an entry with a reservation relies on what the phone knew. The rest is decided now.
       const advance =
         e.offline && (p.reserve || !p.payLater)
@@ -1129,13 +1129,15 @@ export async function post(db, e, actor, now = Date.now()) {
     case "verify": {
       const r = await need(db, "receipts", p.ref);
       assert(!r.reversed, "This receipt was reversed");
+      assert(!r.verified, "This payment is already verified");
+      // Older apps ask the owner to type the number that the bank shows.
+      const bankRef = r.bankRef || bankNumber(p.bankRef);
+      // The same number can be one payment shown twice, so it needs a second yes.
       assert(
-        !r.verified && note(p.bankRef),
-        "Unverified digital receipt and bank reference required",
+        p.again === true || !(await sameNumber(db, bankRef, r.id)).some((x) => x.verified),
+        "This number was used before for a verified payment. Check the bank again",
       );
-      if (!(await reference(db, "bankMatch", p.bankRef, r.id)))
-        return review("Bank match already used");
-      db.set("receipts", r.id, { ...r, verified: true, bankMatch: p.bankRef });
+      db.set("receipts", r.id, { ...r, bankRef, verified: true, verifiedBy: actor.uid, verifiedAt: now });
       await allocate(db, r.customer);
       break;
     }
@@ -1401,8 +1403,8 @@ export async function post(db, e, actor, now = Date.now()) {
       if (route !== "Quarry → godown") {
         const l = await need(db, "loads", p.load);
         if (l.cancelled) return refuse("The bill for this load was cancelled");
-        if ((await deliveryOf(db, l, day)) === "hold")
-          return refuse("Payment not verified. Do not deliver yet");
+        const stop = deliveryStop(await deliveryOf(db, l, policy));
+        if (stop) return refuse(stop);
       }
       if (!(await reference(db, "dispatch", slip, id)))
         return review("Dispatch slip already used");
@@ -1699,12 +1701,18 @@ export async function post(db, e, actor, now = Date.now()) {
       await allocate(db, first.customer);
       break;
     }
+    case "notReceived":
     case "reverseReceipt": {
-      const r = await need(db, "receipts", p.ref);
-      assert(note(p.reason), "Enter the reason");
+      const r = await need(db, "receipts", p.ref),
+        missing = type === "notReceived";
       assert(!r.reversed, "This receipt is already reversed");
-      assert(!r.refunded, "A receipt that was refunded cannot be reversed");
-      assert(!(await onWaitingBill(db, r)), decideFirst);
+      if (missing)
+        assert(r.mode !== "Cash" && !r.verified, "Only a UPI or Bank payment that is not verified can be marked as not received");
+      else {
+        assert(note(p.reason), "Enter the reason");
+        assert(!r.refunded, "A receipt that was refunded cannot be reversed");
+        assert(!(await onWaitingBill(db, r)), decideFirst);
+      }
       const closedShort = r.mode === "Cash" ? money(p.closedShort || 0) : 0,
         closedExtra = r.mode === "Cash" ? money(p.closedExtra || 0) : 0;
       const closedOn = {};
@@ -1748,15 +1756,6 @@ export async function post(db, e, actor, now = Date.now()) {
         const l = await need(db, "loads", load);
         db.set("loads", l.id, { ...l, due: l.due + amount });
       }
-      // The correct receipt may carry the same bank reference.
-      for (const [kind, ref] of [
-        ["bank", r.bankRef],
-        ["bankMatch", r.bankMatch],
-      ]) {
-        const claim = r.mode !== "Cash" && ref && key(kind, name(ref));
-        if (claim && (await db.get("refs", claim))?.event === r.id)
-          db.set("refs", claim, { event: r.id, released: true });
-      }
       db.set("receipts", r.id, {
         ...r,
         available: 0,
@@ -1764,6 +1763,7 @@ export async function post(db, e, actor, now = Date.now()) {
         reversed: id,
         reversedOn: day,
         reverseReason: note(p.reason),
+        ...(missing && { notReceived: true, decidedBy: actor.uid, decidedAt: now }),
         closedShort,
         closedExtra,
         closedOn,
@@ -1821,7 +1821,7 @@ export async function post(db, e, actor, now = Date.now()) {
       const l = await headOf(db, await need(db, "loads", p.ref)),
         dueDate = date(p.dueDate || l.dueDate);
       assert(
-        ["warn", "hold"].includes(await deliveryOf(db, l, day)),
+        (await deliveryOf(db, l, policy)) !== "clear",
         "This bill has no unverified payment",
       );
       const c = await account(db, l.customer),
@@ -1857,6 +1857,9 @@ const onWaitingBill = async (db, receipt) =>
   (await db.where("approvals", "status", "waiting")).some(
     (w) => w.details.load === receipt.target,
   );
+// Other payments with this number. A receipt that was reversed frees its number.
+const sameNumber = async (db, ref, id) =>
+  ref ? (await db.where("receipts", "bankRef", ref)).filter((r) => r.id !== id && !r.reversed) : [];
 function payDays(v) {
   assert(Number.isInteger(v) && v >= 0 && v <= 365, "Days to pay must be 0 to 365");
   return v;
@@ -1900,10 +1903,9 @@ async function receive(db, p, actor, id, day, at, reviewable, madeAt = at) {
     if (reviewable) return "Receipt slip already used";
     throw new Error("Receipt slip already used");
   }
-  if (mode !== "Cash" && !(await reference(db, "bank", p.bankRef, id))) {
-    if (reviewable) return "Bank reference already used";
-    throw new Error("Bank reference already used");
-  }
+  // The money may still be real, so the same number is only marked for the owner.
+  const bankRef = mode === "Cash" ? "" : bankNumber(p.bankRef),
+    [same] = await sameNumber(db, bankRef, id);
   // Money sent for a bill that has since been cancelled becomes an advance.
   const chosen = p.target ? await headOf(db, await db.get("loads", name(p.target))) : null,
     target = chosen?.id || (p.target ? name(p.target) : ""),
@@ -1926,7 +1928,8 @@ async function receive(db, p, actor, id, day, at, reviewable, madeAt = at) {
     day,
     seq: at,
     at: madeAt,
-    bankRef: note(p.bankRef),
+    bankRef,
+    ...(same && { sameRef: same.id }),
   };
   db.set("receipts", id, receipt);
   if (mode === "Cash")

@@ -186,7 +186,7 @@ test("count invalidated by a later receipt; deputy cannot waive missing device",
     /Owner exception/,
   );
 });
-test("cash allocation waits for bank match, duplicate bank reference gets reviewed", async () => {
+test("bank money waits until it is verified, and never touches the drawer", async () => {
   const f = await fixture();
   await f.sale("L1");
   const r = await f.receipt(f.actor, 300000, 1, {
@@ -194,11 +194,6 @@ test("cash allocation waits for bank match, duplicate bank reference gets review
     bankRef: "UPI-42",
   });
   assert.equal(f.data.loads.L1.due, 300000);
-  assert.equal(
-    (await f.receipt(f.actor, 300000, 2, { mode: "UPI", bankRef: "UPI-42" }))
-      .status,
-    "review",
-  );
   await f.run("verify", { ref: r.id, bankRef: "UTR42" });
   assert.equal(f.data.loads.L1.due, 0);
   assert.equal(f.data.funds.drawer, undefined);

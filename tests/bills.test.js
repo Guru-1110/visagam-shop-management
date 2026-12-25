@@ -154,13 +154,7 @@ test("a bill paid in full by UPI or Bank saves without approval or a phone numbe
   assert.equal(b.status, "posted");
   assert(s.data.loads[b.load].bill);
   assert.equal(s.due(b.load), 500000);
-  await assert.rejects(s.bill(1, { digital: 100000, bankRef: " " }), /reference/);
   await assert.rejects(s.bill(1, { paid: 60000, digital: 60000 }), /exceeds/);
-  const used = Object.values(s.data.receipts)[0].bankRef;
-  await assert.rejects(s.bill(1, { digital: 100000, bankRef: used }), /already used/);
-  const offline = await s.bill(1, { digital: 100000, bankRef: used }, s.who.cashier, { event: { offline: true } });
-  assert.equal(offline.status, "review", "a repeated reference from a phone is kept for the owner");
-  assert.equal(s.data.loads[offline.load], undefined);
 });
 test("a bill from an older app still posts its payment as cash", async () => {
   const s = await shop();
@@ -171,7 +165,7 @@ test("a bill from an older app still posts its payment as cash", async () => {
 });
 
 // Dispatch while bank money is not verified.
-test("unverified money above the customer's limit stops dispatch until it is verified", async () => {
+test("unverified money stops dispatch until it is verified", async () => {
   const s = await shop();
   const b = await s.bill(5, { digital: 500000 });
   await assert.rejects(s.send(b.load), /not verified/);
@@ -181,22 +175,10 @@ test("unverified money above the customer's limit stops dispatch until it is ver
   await s.run("verify", { ref: Object.keys(s.data.receipts)[0], bankRef: "UTR1" }, s.who.deputy);
   assert.equal((await s.send(b.load)).status, "posted");
 });
-test("unverified money within the customer's available limit allows dispatch", async () => {
-  const s = await shop();
-  const b = await s.bill(5, { customer: "Regular", digital: 500000 });
-  assert.equal(ledger.deliveryState(s.data.loads[b.load], {
-    customer: s.data.customers.Regular, loads: Object.values(s.data.loads),
-    receipt: Object.values(s.data.receipts)[0], reservations: [],
-  }, dayOf(1)), "warn");
-  assert.equal((await s.send(b.load)).status, "posted");
-  // The limit is now used up by money that is still unverified.
-  const next = await s.bill(1, { customer: "Regular", digital: 100000 });
-  await assert.rejects(s.send(next.load), /not verified/);
-});
-test("the owner can approve unverified money as credit; a cashier or deputy cannot", async () => {
+test("the owner can allow unverified money as credit; a cashier or driver cannot", async () => {
   const s = await shop();
   const b = await s.bill(5, { digital: 500000 });
-  for (const actor of [s.who.cashier, s.who.deputy])
+  for (const actor of [s.who.cashier, s.who.driver])
     await assert.rejects(s.run("allowDelivery", { ref: b.load, dueDate: week }, actor), /role/);
   await assert.rejects(s.run("allowDelivery", { ref: b.load, dueDate: week }), /phone/i, "this is credit too");
   const ok = await s.run("allowDelivery", { ref: b.load, dueDate: week, phone: "9876500001" });
@@ -211,14 +193,14 @@ test("when the bank money never came, the bill is unpaid and dispatch stays bloc
   const b = await s.bill(5, { digital: 500000 });
   await s.run("reverseReceipt", { ref: Object.keys(s.data.receipts)[0], reason: "Not received" });
   assert.equal(s.due(b.load), 500000);
-  await assert.rejects(s.send(b.load), /not verified/);
+  await assert.rejects(s.send(b.load), /not received/);
   await s.cash(500000, { customer: "New person" });
   assert.equal((await s.send(b.load)).status, "posted");
   // Verified first, then found to be wrong.
   const c = await s.bill(2, { customer: "Other", digital: 200000 });
   await s.run("verify", { ref: c.id + "-bank", bankRef: "U2" });
   await s.run("reverseReceipt", { ref: c.id + "-bank", reason: "Bank took it back" });
-  await assert.rejects(s.send(c.load), /not verified/);
+  await assert.rejects(s.send(c.load), /not received/);
 });
 
 // Shop settings and credit.
@@ -731,8 +713,10 @@ test("reserved credit also needs a phone number, and nothing is lost without one
 test("every new message has Tamil", () => {
   for (const message of [
     "Payment not verified. Do not deliver yet", "Enter the payment or choose Pay later",
-    "A phone number is needed to buy on credit", "Enter the UPI or bank reference",
-    "Payment exceeds bill", "Bank reference already used", "Invalid receipt phone",
+    "A phone number is needed to buy on credit", "Payment not received. Do not deliver yet",
+    "Payment exceeds bill", "Invalid receipt phone", "This payment is already verified",
+    "This number was used before for a verified payment. Check the bank again",
+    "Only a UPI or Bank payment that is not verified can be marked as not received",
     "Credit requires owner approval", "Owner must explain overdue credit",
     "Approve or refuse the waiting bill first", "This bill was already decided",
     "The unpaid amount has changed. Check the bill again", "This bill has no unverified payment",

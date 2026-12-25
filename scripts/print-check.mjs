@@ -322,7 +322,7 @@ const slips = (lang) => async () => {
   const optional = t(" · optional", " · விருப்பம்");
   await p.fill(t("Cash received now (₹)", "இப்போது பெற்ற பணம் (₹)") + optional, "5000");
   await p.fill(t("UPI or Bank received (₹)", "யூபிஐ / வங்கி மூலம் பெற்றது (₹)") + optional, "12345.5");
-  await p.fill(t("UPI or bank reference", "யூபிஐ / வங்கி எண்"), "OFFLINE-" + lang);
+  await p.fill(t("UPI or bank reference · optional", "யூபிஐ / வங்கி எண் · விருப்பம்"), "OFFLINE-" + lang);
   await dialog.locator(".modal-foot .primary").click();
   await dialog.waitFor({ state: "hidden" });
   const button = panel.getByRole("button", { name: t("Print provisional slip", "தற்காலிக சீட்டை அச்சிடு") });

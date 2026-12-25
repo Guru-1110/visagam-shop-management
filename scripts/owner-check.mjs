@@ -2,7 +2,7 @@
 // credit without approval, and checking UPI and Bank payments.
 import assert from "node:assert/strict";
 import { businessDay } from "../functions/ledger.js";
-import { counter, of, phoneBox, runChecks, setup, shop } from "../tests/support/shop-app.mjs";
+import { counter, of, phoneBox, reference, runChecks, setup, shop } from "../tests/support/shop-app.mjs";
 
 const day = (n) => businessDay(new Date(Date.now() + n * 86400000));
 await setup("policy", { scope: "Pilot", stage: "2" });
@@ -37,10 +37,140 @@ const checks = {
 
     await o.refresh();
     const list = o.page.locator(".credit-today");
-    await list.getByText("Credit given today · ₹25,000").waitFor();
+    // Other checks give credit in this shop at the same time, so the total is compared with the list.
+    const total = () => list.evaluate((x) => {
+      const rupees = (el) => Number(el.textContent.replace(/[^0-9]/g, ""));
+      return [rupees(x.querySelector("h2")), [...x.querySelectorAll("tbody td:nth-child(2)")].reduce((n, y) => n + rupees(y), 0)];
+    });
+    await list.getByText("New buyer").waitFor();
+    const [shown, added] = await total();
+    assert.equal(shown, added);
     const row = list.locator("tbody tr").filter({ hasText: "New buyer" });
     assert.match(await row.innerText(), new RegExp(`${bills[0].bill}[^]*₹20,000[^]*Cashier`));
     assert.deepEqual([...c.errors, ...o.errors], []);
+  },
+  "payments to verify: count, customer, amount, number, time and who; one tap for Verified": async () => {
+    const [c, o] = await Promise.all([counter("mala"), counter("amma", "deputy")]);
+    const upi = async (customer, number) => {
+      await c.newBill(customer, 3);
+      await c.press("Paid in full · UPI");
+      if (number) await c.fill(reference, number);
+    };
+    await upi("UPI buyer");
+    await c.send(); // the number is optional
+    await upi("Bank buyer", "5566 7788");
+    await c.send();
+    await c.page.locator(".saved-panel").waitFor();
+    // The same number again: a warning that names the first payment, and the bill still saves.
+    await upi("Copy buyer", "55667788");
+    await c.dialog.locator(".number-used").getByText("Bank buyer · ₹3,000").waitFor();
+    await c.fits("Used number");
+    await c.send();
+    assert.equal(await c.page.locator(".to-verify").count(), 0, "a cashier does not verify");
+    await c.go("Collections");
+    await c.tab("Not verified");
+    const mine = c.page.locator(".verify-list li").filter({ hasText: "UPI buyer" });
+    await mine.waitFor();
+    assert.equal(await mine.getByRole("button").count(), 0);
+
+    await o.refresh();
+    const panel = o.page.locator(".to-verify"),
+      card = (name) => panel.locator("li").filter({ hasText: name });
+    await card("Copy buyer").first().waitFor();
+    // Other checks take UPI money in this shop at the same time, so the heading is compared with its list.
+    const heading = () => panel.evaluate((x) => {
+      const money = [...x.querySelectorAll("li .verify-line:first-child b:last-child")].map((b) => Number(b.textContent.replace(/[^0-9]/g, "")));
+      return [x.querySelector("h2").textContent, `Payments to verify · ${money.length} · ₹${money.reduce((a, b) => a + b, 0).toLocaleString("en-IN")}`];
+    });
+    const [title, expected] = await heading();
+    assert.equal(title, expected);
+    assert.match(await card("Bank buyer").first().innerText(), /₹3,000[^]*UPI · 55667788[^]*\d{1,2}:\d\d [ap]m[^]*Entered by Cashier/i);
+    await card("UPI buyer").getByText("No reference number").waitFor();
+    await card("UPI buyer").getByRole("button", { name: "Verified", exact: true }).click();
+    await card("UPI buyer").waitFor({ state: "detached" });
+    assert.deepEqual([of("loads", "UPI buyer")[0].due, of("receipts", "UPI buyer")[0].verified], [0, true]);
+    const first = panel.locator("li").filter({ hasNotText: "used before" }).filter({ hasText: "Bank buyer" });
+    await first.getByRole("button", { name: "Verified", exact: true }).click();
+    await first.waitFor({ state: "detached" });
+    // The repeated number asks once more.
+    await card("Copy buyer").getByRole("button", { name: "Verified", exact: true }).click();
+    await card("Copy buyer").getByText("Did the money come twice in the bank?").waitFor();
+    assert.equal(of("receipts", "Copy buyer")[0].verified, false);
+    await card("Copy buyer").getByRole("button", { name: "Yes, verified" }).click();
+    await card("Copy buyer").waitFor({ state: "detached" });
+    assert.equal(of("receipts", "Copy buyer")[0].verified, true);
+    assert.deepEqual([...c.errors, ...o.errors], []);
+  },
+  "not received: the bill stays unpaid and blocked, until the owner allows it on credit": async () => {
+    const o = await counter("thatha", "owner"),
+      { page, dialog } = o;
+    await o.newBill("No money", 4);
+    await o.press("Paid in full · UPI");
+    await o.box("Received by").selectOption("Bank");
+    await o.send();
+    const [load] = of("loads", "No money"),
+      card = page.locator(".to-verify li").filter({ hasText: "No money" });
+    await o.go("Overview");
+    await card.getByText("Do not deliver").waitFor();
+    await card.getByRole("button", { name: "Not received" }).click();
+    await card.getByText("The bill stays unpaid.").waitFor();
+    await card.getByRole("button", { name: "Go back" }).click();
+    assert.equal(of("receipts", "No money")[0].reversed, undefined);
+    await card.getByRole("button", { name: "Not received" }).click();
+    await card.getByRole("button", { name: "Yes, not received" }).click();
+    await card.waitFor({ state: "detached" });
+    await o.go("Sales & bills");
+    await o.row("No money").getByText("Due", { exact: true }).waitFor();
+    const send = async () => {
+      await o.go("Dispatch & stock");
+      await o.act("Dispatch load");
+      await o.choose("Load reference", load.id);
+      await o.choose("Driver", { label: "Kumar" });
+      await o.fill("Quantity", "1");
+      await o.fill("Reference", "DS-" + Date.now());
+      await dialog.getByRole("button", { name: "Save entry" }).click();
+    };
+    await send();
+    await dialog.getByRole("alert").getByText("Payment not received. Do not deliver yet").waitFor();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await o.go("Sales & bills");
+    await o.details("No money");
+    await dialog.getByText("Payment not received. Do not deliver yet").waitFor();
+    await dialog.getByRole("button", { name: "Allow on credit" }).click();
+    await o.fill("Customer’s phone number", "9876500031");
+    await o.save();
+    await o.row("No money").waitFor();
+    await send();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(shop.table("loads")[load.id].dispatched, 1000);
+    await o.go("Overview");
+    await page.locator(".credit-today tbody tr").filter({ hasText: "No money" }).getByText("₹4,000").waitFor();
+    assert.deepEqual(o.errors, []);
+  },
+  "the owner's lists fit a phone in Tamil and have no English messages": async () => {
+    const o = await counter("tamil", "owner"),
+      { page, dialog } = o;
+    await o.newBill("Tamil buyer", 3);
+    await o.press("Paid in full · UPI");
+    await o.send();
+    await o.newBill("Tamil credit", 3);
+    await o.press("Pay later");
+    await o.fill(phoneBox, "9876500032");
+    await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.textContent === "தமிழ்")?.click());
+    const note = await dialog.locator(".callout").last().innerText();
+    assert(!/[A-Za-z]{3}/.test(note), note);
+    await dialog.getByRole("button", { name: "சேமி" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await o.go("மேலோட்டம்");
+    const card = page.locator(".to-verify li").filter({ hasText: "Tamil buyer" });
+    await card.getByRole("button", { name: "வரவில்லை" }).click();
+    await page.locator(".credit-today").getByText("Tamil credit").waitFor();
+    for (const at of [".to-verify", ".credit-today"]) {
+      const words = (await page.locator(at).innerText()).replace(/Tamil (buyer|credit)|VB-\d+|(tamil|mala|thatha|devi)-\d+|New buyer|Late payer|No money|Copy buyer|Bank buyer|UPI buyer/gi, "");
+      assert(!/[A-Za-z]{3}/.test(words), words);
+    }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.deepEqual(o.errors, []);
   },
 };
 await runChecks(checks);

@@ -1356,6 +1356,9 @@ select {
 .remind-group li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; font-size: 14px; }
 .remind-group li .text-btn, .dues-table .text-btn { padding: 0; font-size: 14px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
 .remind-group small, .dues-table small { color: #5b645b; font-size: 12px; }
+.to-verify > .text-btn { margin: 0 22px 14px; }
+.row-actions button.yes { background: #1f5b43; border-color: #1f5b43; color: #fff; }
+.row-actions button { min-height: 44px; }
 .credit-today .text-btn { padding: 0; font-size: 14px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
 .credit-today td small { display: block; }
 .remind-note { margin: 0; padding: 10px 22px; font-size: 13px; }
