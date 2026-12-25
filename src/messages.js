@@ -43,6 +43,11 @@ const tamil = {
   "Bill reference already used": "இந்த பில் எண் ஏற்கெனவே பயன்படுத்தப்பட்டது",
   "Use the owner-approved material rate": "உரிமையாளர் நிர்ணயித்த விலையைப் பயன்படுத்தவும்",
   "Use the registered stock unit": "பொருளுக்குப் பதிவு செய்த அலகைப் பயன்படுத்தவும்",
+  "Choose a saved customer": "சேமித்த வாடிக்கையாளரைத் தேர்ந்தெடுக்கவும்",
+  "This customer has nothing due": "இந்த வாடிக்கையாளருக்கு நிலுவை எதுவும் இல்லை",
+  "This bill is cancelled": "இந்த பில் ரத்து செய்யப்பட்டது",
+  "This bill is not cancelled": "இந்த பில் ரத்து செய்யப்படவில்லை",
+  "This bill was not opened in WhatsApp before": "இந்த பில் இதற்கு முன் வாட்ஸ்அப்பில் திறக்கப்படவில்லை",
   "This action requires a connection": "இதற்கு இணைய இணைப்பு தேவை",
   "Sign-in expired": "உள்நுழைவு காலாவதியானது",
 };

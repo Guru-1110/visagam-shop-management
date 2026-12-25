@@ -43,6 +43,13 @@ export const findCustomer = (data, typed) => {
   const wanted = String(typed || "").trim().toLowerCase();
   return rows(data, "customers").find((c) => (c.name || c.id).toLowerCase() === wanted);
 };
+export const rupees = (v) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: v % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  }).format((v || 0) / 100);
 const paise = (v) => Math.round(Number(v || 0) * 100);
 const thousandths = (v) => Math.round(Number(v || 0) * 1000);
 // One item as it is typed, in the ledger's units.

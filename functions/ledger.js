@@ -42,6 +42,7 @@ export const roles = {
   allowDelivery: ["owner"],
   useAdvance: ["owner"],
   printed: ["owner", "deputy", "cashier", "driver"],
+  reminder: ["owner"],
   returnStock: ["owner"],
   markBook: ["owner", "cashier", "driver"],
 };
@@ -96,6 +97,7 @@ export function memoryStore(data) {
   };
 }
 export const maxItems = 20;
+export const languages = ["Tamil", "English"];
 // The items of a new bill. A bill with one item has them on the entry itself.
 export const billItems = (p) => p.items || [p];
 export const itemAmount = (x) => Math.round((x.rate * x.quantity) / 1000);
@@ -442,6 +444,9 @@ async function allocate(db, customer) {
     }
     db.set("receipts", r.id, r);
   }
+  // Nothing is owed now, so the promise is kept. It must not hold back reminders for a later bill.
+  const c = await db.get("customers", customer);
+  if (c?.promise && loads.every((l) => !l.due)) db.set("customers", c.id, { ...c, promise: "" });
 }
 const customerAvailable = async (db, c, day) =>
   creditFor(
@@ -610,6 +615,21 @@ export async function post(db, e, actor, now = Date.now()) {
       if (line.customer === l.customer) count("loads", line);
     return record("posted");
   }
+  // The owner opened a ready message in WhatsApp. Nobody can see here if it was really sent, so
+  // only the date it was opened is kept. It moves no money and starts no day, like a print.
+  if (type === "reminder") {
+    const kind = option(p.kind, ["bill", "paid", "due", "cancelled"]),
+      c = await db.get("customers", name(p.customer));
+    if (!c) return review("Choose a saved customer");
+    const later = (saved) => (saved > day ? saved : day),
+      field = kind === "cancelled" ? "cancelTold" : "messaged";
+    if (kind === "due") db.set("customers", c.id, { ...c, reminded: later(c.reminded) });
+    for (const id of Array.isArray(p.bills) ? p.bills : []) {
+      const l = await db.get("loads", name(id));
+      if (l?.customer === c.id) db.set("loads", l.id, { ...l, [field]: later(l[field]) });
+    }
+    return record("posted");
+  }
   // The time shown on bills and receipts. An entry made with no signal arrives later, so it
   // keeps the phone's time, unless that clock is clearly wrong.
   const madeAt =
@@ -690,7 +710,9 @@ export async function post(db, e, actor, now = Date.now()) {
         // The number is needed for credit, so an empty box does not remove it.
         phone: phone || previous?.phone || "",
         sms: !!p.sms,
-        collector: p.collector ? name(p.collector) : "",
+        lang: p.lang ? option(p.lang, languages) : previous?.lang || languages[0],
+        // The form does not ask for a collector, so an edit keeps the one who has the account.
+        collector: p.collector ? name(p.collector) : previous?.collector || "",
       });
       break;
     }

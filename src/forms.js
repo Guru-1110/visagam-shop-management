@@ -1,4 +1,4 @@
-import { closedDifference, printSizes } from "../functions/ledger.js";
+import { closedDifference, languages, printSizes } from "../functions/ledger.js";
 import { billMoney, billsOf, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { deviceName, personName, withNames } from "./names.js";
 // Labels are shared by the forms, tables and receipt print view.
@@ -36,6 +36,7 @@ export const labels = {
   limit: ["Credit limit (₹)", "கடன் வரம்பு (₹)"],
   phone: ["Verified phone", "சரிபார்த்த எண்"],
   sms: ["Send SMS receipts", "SMS ரசீது அனுப்பு"],
+  lang: ["Message language", "செய்தி மொழி"],
   start: ["Start", "தொடக்கம்"],
   end: ["End", "முடிவு"],
   collector: ["Collector", "வசூலிப்பவர்"],
@@ -196,7 +197,7 @@ export const forms = {
   ],
   customer: [
     ["Customer account", "வாடிக்கையாளர் கணக்கு"],
-    [custom("customer"), cash("limit"), txt("phone", true), ck("sms")],
+    [custom("customer"), cash("limit"), txt("phone", true), s("lang", languages), ck("sms")],
   ],
   verify: [
     ["Verify bank payment", "வங்கி வரவு சரிபார்"],
@@ -271,6 +272,7 @@ export const forms = {
   approveBill: [["Approve bill", "பில்லை ஏற்றுக்கொள்"], []],
   refuseBill: [["Refuse bill", "பில்லை மறு"], []],
   printed: [["Print", "அச்சிட்டது"], []],
+  reminder: [["Reminder opened", "நினைவூட்டல் திறக்கப்பட்டது"], []],
   writeoff: [
     ["Write off balance", "நிலுவை தள்ளுபடி"],
     [s("ref", "openLoads"), cash("amount"), reason],
@@ -504,6 +506,8 @@ export const optionsTa = {
   "cu ft": "கன அடி",
   bag: "மூட்டை",
   hour: "மணி",
+  Tamil: "தமிழ்",
+  English: "ஆங்கிலம்",
   trip: "பயணம்",
   piece: "எண்ணிக்கை",
   Maintenance: "பராமரிப்பு",

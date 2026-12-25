@@ -8,18 +8,13 @@ import {
   daysFrom,
   deliveryFor,
   findCustomer,
+  rupees,
   typedItem,
 } from "./bills.js";
 import { forms, itemFields, labels, optionsTa, choices, typedChoices } from "./forms.js";
 import { say } from "./messages.js";
 import { submit, nextReceipt, hasSms } from "./store.js";
-export const rupees = (v) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    minimumFractionDigits: v % 100 ? 2 : 0,
-    maximumFractionDigits: 2,
-  }).format((v || 0) / 100);
+export { rupees };
 const newLoad = () => "L-" + crypto.randomUUID();
 export function Modal({ title, children, onClose, wide = false }) {
   const ref = useRef();
@@ -138,6 +133,12 @@ export function Entry({
       if (key === "material" && action === "returnStock") next.load = "";
       if (key === "ref" && action === "reverseReceipt")
         next.closedShort = next.closedExtra = "";
+      // Editing a saved customer starts from what is saved, so nothing else changes by mistake.
+      const known = key === "customer" && action === "customer" && findCustomer(data, value);
+      if (known)
+        Object.assign(next, {
+          limit: known.limit / 100, phone: known.phone || "", lang: known.lang || v.lang, sms: !!known.sms,
+        });
       // A bill can have several items, so the load decides which material goes.
       if (key === "load" && action === "trip")
         next.material = data.loads[value]?.material || v.material;
