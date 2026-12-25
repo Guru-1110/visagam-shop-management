@@ -251,7 +251,9 @@ const checks = {
     await card.getByRole("button", { name: "வரவில்லை" }).click();
     await page.locator(".credit-today").getByText("Tamil credit").waitFor();
     for (const at of [".to-verify", ".credit-today"]) {
-      const words = (await page.locator(at).innerText()).replace(/Tamil (buyer|credit)|VB-\d+|(tamil|mala|thatha|devi)-\d+|New buyer|Late payer|No money|Copy buyer|Bank buyer|UPI buyer/gi, "");
+      // Names of customers and receipt books, also from the checks that run at the same time.
+      const names = [...Object.keys(shop.table("customers")), ...Object.keys(shop.table("books")).map((x) => x + "-\\d+"), "VB-\\d+"];
+      const words = (await page.locator(at).innerText()).replace(new RegExp(names.join("|"), "gi"), "");
       assert(!/[A-Za-z]{3}/.test(words), words);
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

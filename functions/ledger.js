@@ -148,6 +148,8 @@ const tripLoad = (row) =>
     ...(row.part ? ["part", "line"] : []),
   ]);
 const nameOnly = (c) => ({ id: c.id, name: c.name });
+// Entries that tell what a worker earns. Others see that there was an entry, but not what it says.
+const aboutWages = (e) => ["worker", "wage"].includes(e.type) || (e.type === "opening" && e.p?.kind === "Unpaid wage");
 // Raise this when a role sees other rows or fields than before, so each phone gets everything again.
 export const viewVersion = 1;
 // What one person may see of a saved row. Null when they may not see it at all.
@@ -155,7 +157,7 @@ function visibleRow(t, saved, { role, uid, device }, compact) {
   if (neverSent.includes(t) || !allTables.includes(t)) return null;
   // A cashier pays wages, so they choose a worker but do not see rates or dues.
   if (t === "workers" && role !== "owner") return role === "cashier" ? { id: saved.id } : null;
-  if (role !== "owner" && ownerTables.includes(t)) return null;
+  if (role !== "owner" && (ownerTables.includes(t) || (t === "settings" && saved.id === "backupDownload"))) return null;
   if (role === "driver") {
     if (!driverTables.includes(t)) return null;
     // The app hides the trips page until it knows the shop has reached that stage.
@@ -190,7 +192,10 @@ function visibleRow(t, saved, { role, uid, device }, compact) {
       delete row.phone;
     }
     if (t === "days" && role === "cashier") hideExpected(row);
-    if (t === "events" && row.p) delete row.p.phone;
+    if (t === "events" && row.p) {
+      delete row.p.phone;
+      if (aboutWages(row)) row.p = {};
+    }
   }
   return row;
 }

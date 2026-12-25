@@ -177,7 +177,8 @@ Deno.serve(async (req) => {
         out = { ok: true };
       } else if (method === "readEvidence") {
         out = await get("evidence", name(p.ref));
-        if (!out || (actor.role === "driver" && out.uid !== uid)) deny();
+        // Only a photo or PDF. The list of an import has phone numbers, so it is for the owner.
+        if (!out || (actor.role !== "owner" && !out.base64) || (actor.role === "driver" && out.uid !== uid)) deny();
       } else if (method === "referRejected") {
         const e = p.event;
         if (e.uid !== uid || e.device !== device || e.shop !== shop) deny();
