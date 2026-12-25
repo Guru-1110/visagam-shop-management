@@ -217,6 +217,41 @@ const checks = {
     await dialog.locator(".paper").getByText(code, { exact: true }).waitFor();
     assert.deepEqual(v.errors, []);
   },
+  "dues and reminders: the message is shown, and WhatsApp is never opened": async () => {
+    const v = await visitor(),
+      { page } = v,
+      dialog = page.getByRole("dialog"),
+      asked = [];
+    v.ctx.on("request", (r) => new URL(r.url()).hostname !== "127.0.0.1" && asked.push(r.url()));
+    v.ctx.on("page", () => asked.push("a new window"));
+    await go(page, "Dues");
+    const row = (name) => page.locator(".remind-group li").filter({ hasText: name });
+    for (const [group, name] of [["overdue", "Karthik Traders"], ["overdue", "Rani Tea Stall"], ["today", "Lakshmi Stores"], ["tomorrow", "Anbu Homes"]])
+      await page.locator(".remind-group." + group).getByText(name).waitFor();
+    // A promised date takes the customer out of the reminders, not out of the dues.
+    assert.equal(await row("Muthu Constructions").count(), 0);
+    await page.locator(".dues-table tbody tr").filter({ hasText: "Muthu Constructions" }).getByText("Reminders paused").waitFor();
+    await row("Karthik Traders").getByRole("button", { name: "Send on WhatsApp" }).click();
+    await dialog.getByText("WhatsApp is never opened").waitFor();
+    assert.match(await dialog.locator(".message-text").innerText(), /வணக்கம் Karthik Traders[^]*95 நாள் தாமதம்[^]*மொத்த நிலுவை: ₹20,500/);
+    assert.equal(await dialog.locator("a").count(), 0, "there is no link to follow");
+    await dialog.getByRole("button", { name: "Mark as opened (demo)" }).click();
+    await dialog.getByText("Reminder opened").waitFor();
+    await dialog.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+    await row("Karthik Traders").getByText("Reminder opened").waitFor();
+    await row("Rani Tea Stall").getByRole("button", { name: "Send on WhatsApp" }).click();
+    await dialog.getByRole("button", { name: "Add phone number" }).click();
+    await dialog.getByLabel("Verified phone").fill("90000 00099");
+    await dialog.getByRole("button", { name: "Save entry" }).click();
+    await dialog.getByText("+919000000099").waitFor();
+    await dialog.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+    for (const role of ["Cashier", "Driver"]) {
+      await as(page, role);
+      assert.equal(await page.locator(".sidebar").getByRole("button", { name: "Dues" }).count(), 0, role);
+    }
+    assert.deepEqual(asked, []);
+    assert.deepEqual(v.errors, []);
+  },
   "works with no signal, and never contacts another site": async () => {
     const v = await visitor();
     await v.page.evaluate(() => navigator.serviceWorker.ready);
