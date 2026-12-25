@@ -1,4 +1,4 @@
-import { closedDifference, deliveryStop, languages, printSizes } from "../functions/ledger.js";
+import { closedDifference, deliveryStop, isOldBalance, languages, printSizes } from "../functions/ledger.js";
 import { billMoney, billsOf, deliveryFor, waitingFor } from "./bills.js";
 import { say } from "./messages.js";
 import { deviceName, personName, withNames } from "./names.js";
@@ -203,6 +203,7 @@ export const forms = {
     [custom("customer"), cash("limit"), txt("phone", true), s("lang", languages), ck("sms")],
   ],
   // Decided from the payment itself, so these have only a title.
+  importCustomers: [["Customer list imported", "வாடிக்கையாளர் பட்டியல் சேர்க்கப்பட்டது"], []],
   verify: [["Payment verified", "பணம் சரிபார்க்கப்பட்டது"], []],
   notReceived: [["Payment not received", "பணம் வரவில்லை"], []],
   handover: [
@@ -525,7 +526,7 @@ export const optionsTa = {
 // "Cement · 12 bag", for one item of a bill.
 export const itemText = (x, ta) =>
   [
-    x.material,
+    isOldBalance(x) ? (ta ? "பழைய நிலுவை" : "Old balance") : x.material,
     x.quantity != null &&
       (x.quantity / 1000).toLocaleString("en-IN", { maximumFractionDigits: 3 }) +
         " " +

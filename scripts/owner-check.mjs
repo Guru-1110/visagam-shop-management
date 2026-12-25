@@ -1,6 +1,7 @@
 // Checks the owner's daily work in the shared app, with the settings a new shop starts with:
 // credit without approval, and checking UPI and Bank payments.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { businessDay } from "../functions/ledger.js";
 import { counter, of, phoneBox, reference, runChecks, setup, shop } from "../tests/support/shop-app.mjs";
 
@@ -145,6 +146,47 @@ const checks = {
     assert.equal(shop.table("loads")[load.id].dispatched, 1000);
     await o.go("Overview");
     await page.locator(".credit-today tbody tr").filter({ hasText: "No money" }).getByText("₹4,000").waitFor();
+    assert.deepEqual(o.errors, []);
+  },
+  "customers and old dues from a CSV file: one wrong row saves nothing, then all are saved": async () => {
+    const o = await counter("ezhil", "owner"),
+      { page, dialog } = o;
+    const file = (rows) => ({
+      name: "customers.csv", mimeType: "text/csv",
+      buffer: Buffer.from("\ufeffName,Phone,Credit limit,Old due,Due date,Bill number,Language\r\n" + rows.join("\r\n")),
+    });
+    const many = Array.from({ length: 120 }, (_, i) => `List customer ${i},98765${String(i).padStart(5, "0")},5000,${i % 2 ? 250.5 : ""},${i % 2 ? "05/11/2026" : ""},,English`);
+    await o.go("Shop settings");
+    await page.getByRole("button", { name: "Import customers and old dues" }).click();
+    const [example] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Download example" }).click()]);
+    assert.equal(example.suggestedFilename(), "visagam-customers-example.csv");
+    const input = dialog.locator("input[type=file]"),
+      save = dialog.getByRole("button", { name: "Save all customers" });
+    await input.setInputFiles(file([...many, "Late payer,,,10,05/11/2026,,"]));
+    await dialog.getByText("Rows to correct: 1. Nothing is saved until every row is right.").waitFor();
+    // The wrong row is the first one in the list.
+    assert.match(await dialog.locator("tbody tr").first().innerText(), /122\s+Late payer\s+This customer is already saved/);
+    assert(await save.isDisabled());
+    await o.fits("Import list");
+    await input.setInputFiles(file(["\ufffd"]));
+    await input.setInputFiles(file(many));
+    await dialog.locator(".import-total").getByText("₹15,030").waitFor();
+    assert.equal(of("loads", "List customer 1").length, 0);
+    await save.click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByText("120 customers saved").waitFor();
+    const saved = Object.values(shop.table("customers")).filter((c) => /^List customer/.test(c.id));
+    assert.deepEqual([saved.length, saved[1].limit, of("loads", "List customer 1")[0].due], [120, 500000, 25050]);
+    await o.go("Dues");
+    await page.locator(".dues-table tbody tr").filter({ hasText: "List customer 119" }).getByText("₹250.50").first().waitFor();
+    // The four lists for Excel.
+    await o.go("Shop settings");
+    for (const [name, words] of [["Customers", "List customer 119,"], ["Bills", "OLD-"], ["Payments", "Receipt,"], ["Dues", "List customer 1,"]]) {
+      const [down] = await Promise.all([page.waitForEvent("download"), page.locator(".ops-line").getByRole("button", { name, exact: true }).click()]);
+      const text = await readFile(await down.path(), "utf8");
+      assert(text.includes(words), name);
+      assert.match(down.suggestedFilename(), /^visagam-\w+-\d{4}-\d\d-\d\d\.csv$/);
+    }
     assert.deepEqual(o.errors, []);
   },
   "the owner's lists fit a phone in Tamil and have no English messages": async () => {

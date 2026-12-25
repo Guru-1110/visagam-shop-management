@@ -51,6 +51,20 @@ const tamil = {
   "This bill is not cancelled": "இந்த பில் ரத்து செய்யப்படவில்லை",
   "This bill was not opened in WhatsApp before": "இந்த பில் இதற்கு முன் வாட்ஸ்அப்பில் திறக்கப்படவில்லை",
   "This action requires a connection": "இதற்கு இணைய இணைப்பு தேவை",
+  "This customer is already saved": "இந்த வாடிக்கையாளர் ஏற்கெனவே சேமிக்கப்பட்டுள்ளார்",
+  "This name is in the file twice": "இந்தப் பெயர் கோப்பில் இரண்டு முறை உள்ளது",
+  "This bill number is already used": "இந்த பில் எண் ஏற்கெனவே பயன்படுத்தப்பட்டது",
+  "Bill number is invalid": "பில் எண் சரியாக இல்லை",
+  "Enter the amount in rupees, like 12500 or 12500.50": "தொகையை ரூபாயில் எழுதவும். எ.கா. 12500 அல்லது 12500.50",
+  "Invalid date": "தேதி சரியாக இல்லை",
+  "Choose a valid option": "சரியான விருப்பத்தைத் தேர்ந்தெடுக்கவும்",
+  "Save the file as “CSV UTF-8” and choose it again": "கோப்பை “CSV UTF-8” ஆகச் சேமித்து மீண்டும் தேர்ந்தெடுக்கவும்",
+  "The first line must have the headings of the example file": "முதல் வரியில் மாதிரிக் கோப்பின் தலைப்புகள் இருக்க வேண்டும்",
+  "The file has no customers": "கோப்பில் வாடிக்கையாளர்கள் இல்லை",
+  "Use a file with up to 500 customers": "ஒரு கோப்பில் 500 வாடிக்கையாளர்கள் வரை இருக்கலாம்",
+  "Today is already closed. Import the list tomorrow": "இன்றைய கணக்கு முடிந்துவிட்டது. பட்டியலை நாளை சேர்க்கவும்",
+  "No due date. Today is used": "கெடு தேதி இல்லை. இன்றைய தேதி பயன்படுத்தப்படும்",
+  "Another customer has this phone number": "இந்த எண் வேறு வாடிக்கையாளருக்கும் உள்ளது",
   "Sign-in expired": "உள்நுழைவு காலாவதியானது",
 };
 // An entry waits in review for one of these reasons until the owner enters it with the right name.
@@ -59,4 +73,9 @@ export const nameReasons = [
   "Choose a worker from the list",
   "Choose a supplier from the list",
 ];
-export const say = (message, ta) => (ta && tamil[message]) || message;
+export function say(message, ta) {
+  // A problem in a list starts with the row it is in.
+  const [, row, rest] = /^Row (\d+): (.*)$/s.exec(message) || [];
+  if (row) return (ta ? "வரி " : "Row ") + row + ": " + say(rest, ta);
+  return (ta && tamil[message]) || message;
+}

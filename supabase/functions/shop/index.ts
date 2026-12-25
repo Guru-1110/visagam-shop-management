@@ -77,7 +77,9 @@ Deno.serve(async (req) => {
       let out;
       if (method === "submitEvent") {
         if (
-          JSON.stringify(p.event.p).length > 24000 ||
+          // A list of 500 customers is longer than any other entry.
+          JSON.stringify(p.event.p).length >
+            (p.event.type === "importCustomers" ? 200000 : 24000) ||
           p.event.p.sms ||
           p.event.type === "messageRetry"
         )

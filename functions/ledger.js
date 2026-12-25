@@ -3,6 +3,7 @@ export const roles = {
   renameCustomer: ["owner"],
   customer: ["owner"],
   opening: ["owner"],
+  importCustomers: ["owner"],
   book: ["owner"],
   voidSlip: ["owner"],
   policy: ["owner"],
@@ -327,6 +328,55 @@ async function fund(db, id, delta) {
 async function account(db, id) {
   return need(db, "customers", id);
 }
+export const maxImport = 500;
+const plainName = (v) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+// What is wrong with each row of a customer list. The app shows this before saving, and the
+// server asks again, because another phone may have added a customer meanwhile.
+export function importProblems(rows, customers, bills) {
+  const saved = new Set(customers.flatMap((c) => [plainName(c.id), plainName(c.name || c.id)])),
+    names = new Set(),
+    numbers = new Set(bills.map(plainName));
+  return rows.map((r) => {
+    const found = [],
+      check = (test) => {
+        try {
+          test();
+        } catch (e) {
+          if (!found.includes(e.message)) found.push(e.message);
+        }
+      };
+    check(() => {
+      const wanted = plainName(name(r.customer, "Name"));
+      assert(!saved.has(wanted), "This customer is already saved");
+      assert(!names.has(wanted), "This name is in the file twice");
+      names.add(wanted);
+    });
+    check(() => phoneNumber(r.phone));
+    check(() => r.limit == null || money(r.limit));
+    check(() => option(r.lang, languages));
+    check(() => money(r.due));
+    if (r.due > 0) {
+      check(() => date(r.dueDate));
+      check(() => {
+        const wanted = plainName(name(r.bill, "Bill number"));
+        assert(!numbers.has(wanted), "This bill number is already used");
+        numbers.add(wanted);
+      });
+    }
+    return found;
+  });
+}
+// A short check value for a long entry, so the entry itself is not kept twice.
+function digest(text) {
+  let a = 0xdeadbeef,
+    b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  return [text.length, a >>> 0, b >>> 0].join("-");
+}
 async function reference(db, kind, ref, id) {
   const k = key(kind, name(ref));
   const old = await db.get("refs", k);
@@ -336,8 +386,10 @@ async function reference(db, kind, ref, id) {
 }
 const sum = (rows, field) => rows.reduce((n, r) => n + (r[field] || 0), 0);
 // A correction counts on the day it is made, so the totals of a closed day never change.
+// A balance from the old books. It is owed, but it is not a sale of the day it was entered.
+export const isOldBalance = (l) => l.opening === true || l.material === "Opening balance";
 export function salesOn(data, day) {
-  const loads = Object.values(data.loads);
+  const loads = Object.values(data.loads).filter((l) => !isOldBalance(l));
   return (
     sum(loads.filter((l) => l.day === day), "total") -
     sum(loads.filter((l) => l.cancelledOn === day), "total")
@@ -533,12 +585,16 @@ export async function post(db, e, actor, now = Date.now()) {
     e.uid === actor.uid && e.device === actor.device && e.shop === actor.shop,
     "Wrong shop, user or device",
   );
+  // A customer list can be long. Its rows are kept once, apart from the audit log.
+  const list = type === "importCustomers",
+    asked = JSON.stringify([day, type, p]),
+    fingerprint = list ? digest(asked) : asked;
   const old = await db.get("events", id);
   if (old) {
     assert(
       old.uid === actor.uid &&
         old.device === actor.device &&
-        old.fingerprint === JSON.stringify([day, type, p]),
+        old.fingerprint === fingerprint,
       "Event identity already used",
     );
     return { status: old.status, id };
@@ -578,7 +634,7 @@ export async function post(db, e, actor, now = Date.now()) {
     device: actor.device,
     at: now,
     p,
-    fingerprint: JSON.stringify([day, type, p]),
+    fingerprint,
   };
   function record(status, reason = "") {
     db.set("events", id, { ...audit, status, reason });
@@ -646,6 +702,7 @@ export async function post(db, e, actor, now = Date.now()) {
   // A new day can start before the last one is closed. Entries for a day that is still
   // open go to that day, so the shop's current day only moves forward.
   const activeDay = await db.get("settings", "activeDay");
+  assert(!list || d.status !== "final", "Today is already closed. Import the list tomorrow");
   if (d.status === "final" || (day < activeDay?.day && !(await db.get("days", day))))
     return review("Late entry for a closed or prior day");
   if (!activeDay || activeDay.day < day) db.set("settings", "activeDay", { day });
@@ -720,6 +777,38 @@ export async function post(db, e, actor, now = Date.now()) {
         // The form does not ask for a collector, so an edit keeps the one who has the account.
         collector: p.collector ? name(p.collector) : previous?.collector || "",
       });
+      break;
+    }
+    case "importCustomers": {
+      const rows = Array.isArray(p.rows) ? p.rows : [];
+      assert(!e.offline, "This action requires a connection");
+      assert(rows.length, "The file has no customers");
+      assert(rows.length <= maxImport, "Use a file with up to 500 customers");
+      const bills = (await db.all("loads")).map((l) => l.bill),
+        problems = importProblems(rows, await db.all("customers"), bills),
+        wrong = problems.findIndex((x) => x.length);
+      // One wrong row stops the whole list, so nobody has to find out what was saved.
+      assert(wrong < 0, `Row ${wrong + 1}: ${problems[wrong]?.[0]}`);
+      for (const [i, r] of rows.entries()) {
+        const customer = name(r.customer);
+        db.set("customers", customer, {
+          name: customer,
+          limit: r.limit ?? policy.newLimit ?? 0,
+          phone: phoneNumber(r.phone),
+          sms: false,
+          lang: r.lang,
+          collector: "",
+        });
+        if (!r.due) continue;
+        const bill = name(r.bill);
+        db.set("refs", key("bill", bill), { customer, day, exclusive: true });
+        db.set("loads", id + "-" + (i + 1), {
+          opening: true, customer, bill, site: "Opening", material: "Opening balance", day, at: now,
+          dueDate: r.dueDate, total: r.due, due: r.due,
+        });
+      }
+      db.set("evidence", id, { uid: actor.uid, day, rows });
+      audit.p = { customers: rows.length, due: sum(rows, "due") };
       break;
     }
     case "renameCustomer": {
@@ -797,6 +886,7 @@ export async function post(db, e, actor, now = Date.now()) {
       if (kind === "Customer due") {
         await account(db, subject);
         db.set("loads", id, {
+          opening: true,
           customer: subject,
           bill: ref,
           site: "Opening",

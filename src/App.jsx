@@ -41,7 +41,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { businessDay, collectedOn, roles, salesOn } from "../functions/ledger.js";
+import { businessDay, collectedOn, isOldBalance, roles, salesOn } from "../functions/ledger.js";
 import {
   snapshot,
   subscribe,
@@ -75,6 +75,7 @@ import { nameReasons, say } from "./messages.js";
 import { dateLabel, deviceName, personName, roleName, withNames } from "./names.js";
 import { Badge, Entry, Modal, rupees } from "./Entry.jsx";
 import { PrintBill, PrintReceipt, PrintSlip, PrintStatement, SavedPanel } from "./Paper.jsx";
+import { ExportLists, ImportCustomers } from "./Lists.jsx";
 import { Reconcile, OpeningImport } from "./Reconcile.jsx";
 import { Approval, CreditToday, ToVerify, UnverifiedList } from "./Approval.jsx";
 import { Dues, Message, maySend } from "./Dues.jsx";
@@ -282,7 +283,7 @@ function Dashboard({ data, ta, t, go, act, actor }) {
     paid: collectedOn(data, day),
   }));
   const max = Math.max(100, ...trend.flatMap((x) => [x.sale, x.paid]));
-  const todays = loads.filter((x) => x.day === today && !x.cancelled),
+  const todays = loads.filter((x) => x.day === today && !x.cancelled && !isOldBalance(x)),
     col = receipts.filter((x) => x.day === today && !x.reversed),
     dispatch = trips.filter((x) => x.day === today);
   return (
@@ -1478,12 +1479,17 @@ export default function App() {
                 <Reconcile data={data} actor={actor} t={t} ta={ta} queue={queue} />
               )}
               {page === "setup" && actor.role === "owner" && (
-                <button
-                  className="button secondary"
-                  onClick={() => act("import")}
-                >
-                  {t("Import signed openings", "தொடக்க இருப்பு இறக்குமதி")}
-                </button>
+                <>
+                  <div className="setup-lists">
+                    <button className="button secondary" disabled={!online} onClick={() => act("importCustomers")}>
+                      {t("Import customers and old dues", "வாடிக்கையாளர், பழைய நிலுவை சேர்")}
+                    </button>
+                    <button className="button secondary" onClick={() => act("import")}>
+                      {t("Import signed openings", "தொடக்க இருப்பு இறக்குமதி")}
+                    </button>
+                  </div>
+                  <ExportLists {...{ data, t, ta }} />
+                </>
               )}
               {page === "setup" && (
                 <div className="ops-line">
@@ -1591,6 +1597,12 @@ export default function App() {
           <Message ask={modal.ask} {...{ data, updated: state.cache.updated, online, t, ta, act }} onClose={() => A(null)} />
         ) : modal.id === "slip" ? (
           <PrintSlip event={modal.row} {...{ data, queue, ta, auto: modal.auto }} onClose={() => A(null)} />
+        ) : modal.id === "importCustomers" ? (
+          <ImportCustomers
+            {...{ data, t, ta }}
+            onSaved={(n) => S(t(`${n} customers saved`, `${n} வாடிக்கையாளர்கள் சேமிக்கப்பட்டனர்`))}
+            onClose={() => A(null)}
+          />
         ) : modal.id === "import" ? (
           <OpeningImport t={t} onClose={() => A(null)} />
         ) : modal.id === "approval" ? (

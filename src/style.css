@@ -1373,6 +1373,13 @@ select {
 :is(.paper-80, .paper-58) .paper-ledger :is(th, td) { padding: 0; border: 0; width: auto; }
 :is(.paper-80, .paper-58) .paper-ledger :is(th, td):first-child { flex: 0 0 100%; }
 .statement-from { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; font-weight: 600; }
+.setup-lists { display: flex; flex-wrap: wrap; gap: 10px; }
+.choose-file { position: relative; display: inline-flex; margin: 12px 0; cursor: pointer; }
+.choose-file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.choose-file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.import-table td small { display: block; }
+.import-table .problem { color: #a3261c; font-weight: 600; }
+.import-table tr.wrong td { background: #fdf0ec; }
 .remind-note { margin: 0; padding: 10px 22px; font-size: 13px; }
 .dues-table td small { display: block; }
 .dues-table .send-whatsapp small { display: flex; }

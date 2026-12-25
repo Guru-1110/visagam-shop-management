@@ -1,3 +1,4 @@
+import { isOldBalance } from "../functions/ledger.js";
 // A customer's statement: old dues, bills, payments and corrections, with the balance after each.
 const rows = (data, table, customer) =>
   Object.values(data[table] || {}).filter((x) => x.customer === customer);
@@ -18,9 +19,8 @@ export function statementOf(data, customer, from = "") {
   }
   for (const loads of bills.values()) {
     const [first] = loads.sort((a, b) => (a.line || 0) - (b.line || 0)),
-      { bill, day, at } = first,
-      old = first.opening || first.material === "Opening balance";
-    all.push({ kind: old ? "old" : "bill", day, at, bill, loads, change: add(loads, "total") });
+      { bill, day, at } = first;
+    all.push({ kind: isOldBalance(first) ? "old" : "bill", day, at, bill, loads, change: add(loads, "total") });
     for (const l of loads)
       for (const w of dated(l.writeOffs, l.writtenOff, day))
         all.push({ kind: "writeoff", day: w.day, at: w.at, bill, change: -w.amount });
