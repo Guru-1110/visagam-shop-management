@@ -1,34 +1,18 @@
+// Opens the practice shop in a real browser: a computer, then a phone, in English and Tamil.
 import { chromium } from "playwright-core";
-import { createServer } from "node:http";
-import { readFile, mkdir } from "node:fs/promises";
-import { resolve, extname } from "node:path";
+import { build } from "vite";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
-const root = resolve("dist");
-const server = createServer(async (req, res) => {
-  try {
-    const u = new URL(req.url, "http://localhost");
-    const path = resolve(
-      root,
-      "." + (u.pathname === "/" ? "/index.html" : u.pathname),
-    );
-    if (!path.startsWith(root)) throw Error();
-    const file = await readFile(path);
-    res.setHeader(
-      "content-type",
-      {
-        ".html": "text/html",
-        ".js": "text/javascript",
-        ".css": "text/css",
-        ".webmanifest": "application/manifest+json",
-        ".png": "image/png",
-      }[extname(path)] || "application/octet-stream",
-    );
-    res.end(file);
-  } catch {
-    res.writeHead(404).end();
-  }
-});
-await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+import { cacheBuild } from "./precache.mjs";
+import { serve } from "../tests/support/site.mjs";
+// The practice shop has no settings, so none of this computer's are used.
+for (const name of Object.keys(process.env)) if (/^VITE_/i.test(name)) delete process.env[name];
+const root = await mkdtemp(join(tmpdir(), "visagam-practice-"));
+await build({ envFile: false, logLevel: "warn", build: { outDir: root, emptyOutDir: true } });
+await cacheBuild(root);
+const site = await serve(root);
 let browser;
 try {
   browser = await chromium.launch({
@@ -39,9 +23,10 @@ try {
     viewport: { width: 1440, height: 960 },
   });
   const p = await ctx.newPage();
+  p.setDefaultTimeout(8000);
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
-  await p.goto("http://127.0.0.1:" + server.address().port);
+  await p.goto(site.address);
   await p.getByRole("heading", { name: "Daily overview" }).waitFor();
   await p.evaluate(() => navigator.serviceWorker.ready);
   await mkdir("artifacts", { recursive: true });
@@ -66,10 +51,10 @@ try {
   await dlg.getByRole("button", { name: "Save entry" }).click();
   await p.locator("tbody tr").filter({ hasText: "Murugan Trading" }).waitFor();
   await p.getByRole("button", { name: "Bills", exact: true }).click();
-  await p.getByRole("textbox", { name: "Search records" }).fill("VB-000001");
+  await p.getByRole("textbox", { name: "Search records" }).fill("LOAD-BROWSER");
   assert.equal(await p.locator("tbody tr").count(), 1);
   await p.getByRole("button", { name: "View details LOAD-BROWSER" }).click();
-  await p.getByRole("heading", { name: /Sales bill.*VB-000001/ }).waitFor();
+  await p.getByRole("heading", { name: /Sales bill.*VB-\d{6}/ }).waitFor();
   await p.getByRole("button", { name: "Close", exact: true }).click();
   await p.getByRole("button", { name: "தமிழ்", exact: true }).click();
   assert.equal(await p.locator("html").getAttribute("lang"), "ta");
@@ -78,7 +63,7 @@ try {
   await dlg.getByText(/Murugan Trading/).waitFor();
   const pdf = await p.pdf({ path: "artifacts/tamil-bill.pdf", format: "A4" });
   assert(pdf.length > 1000);
-  await dlg.getByRole("button", { name: "Close", exact: true }).click();
+  await dlg.locator(".modal-title button").click();
   await ctx.setOffline(true);
   await p.reload();
   await p.getByRole("heading", { name: "இன்றைய மேலோட்டம்" }).waitFor();
@@ -115,9 +100,10 @@ try {
   await p.getByRole("heading", { name: "Dispatch & stock" }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop billing, PDF view, Tamil, offline reload/receipt, mobile navigation and layout passed.",
+    "PASS  Desktop billing, PDF view, Tamil, offline reload/receipt, mobile navigation and layout passed.",
   );
 } finally {
   await browser?.close();
-  await new Promise((ok) => server.close(ok));
+  await site.close();
+  await rm(root, { recursive: true, force: true });
 }

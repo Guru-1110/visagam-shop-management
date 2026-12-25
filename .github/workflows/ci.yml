@@ -1,4 +1,4 @@
-name: Validate app
+name: Tests
 
 on:
   push:
@@ -7,16 +7,74 @@ on:
 permissions:
   contents: read
 
+# A newer push stops the older run.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test-and-build:
+  rules:
+    name: Rules, server function and builds
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: npm run build:demo
       - run: npm run prepare:edge
+
+  screens:
+    name: Browser · ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [practice, offline, entries, print, bills, dues, owner, demo]
+    env:
+      CHROMIUM_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # Bills print in Tamil, so the computer needs a Tamil font.
+      - run: sudo apt-get update && sudo apt-get install -y fonts-noto-core
+      - run: npm ci
+      - run: npm run check:${{ matrix.check }}
+
+  database:
+    name: Server on a real PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VISAGAM_TEST_DB: postgres://postgres:local-only@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Used only by this check. The app itself does not need it.
+      - run: npm install --no-save postgres@3.4.7
+      - run: npm run check:postgres
