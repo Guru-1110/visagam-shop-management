@@ -137,7 +137,7 @@ const checks = {
     const p = await phone("refused");
     shop.put("devices", p.who.device, { uid: p.who.uid, active: false });
     await p.page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await p.page.getByText("Check shop access").waitFor();
+    await p.page.getByText("Not signed in to the shop yet").waitFor();
     await p.ctx.setOffline(true);
     await p.open();
     await p.page.getByText("Device ID").waitFor();

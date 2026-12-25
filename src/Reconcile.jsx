@@ -5,6 +5,7 @@ import { closingDay } from "./bills.js";
 import { Modal, rupees } from "./Entry.jsx";
 import { submit } from "./store.js";
 import { deviceName } from "./names.js";
+import { sayError } from "./messages.js";
 export function Reconcile({ data, actor, t, ta, queue }) {
   const day = closingDay(data),
     d = data.days[day] || {},
@@ -81,7 +82,7 @@ export function Reconcile({ data, actor, t, ta, queue }) {
     </section>
   );
 }
-export function OpeningImport({ t, onClose }) {
+export function OpeningImport({ t, ta, onClose }) {
   const [rows, R] = useState([]),
     [result, U] = useState(""),
     [busy, B] = useState(false);
@@ -89,7 +90,9 @@ export function OpeningImport({ t, onClose }) {
     try {
       if (!file || file.size > 1000000)
         throw Error("Select a JSON file up to 1 MB");
-      const json = JSON.parse(await file.text());
+      const json = await file.text().then(JSON.parse).catch(() => {
+        throw Error("This is not a .json file, or it is damaged");
+      });
       if (!Array.isArray(json) || !json.length || json.length > 500)
         throw Error("Use 1–500 opening rows");
       const refs = new Set();
@@ -102,7 +105,7 @@ export function OpeningImport({ t, onClose }) {
       U("");
     } catch (e) {
       R([]);
-      U(e.message);
+      U(sayError(e, ta));
     }
   }
   async function run() {
@@ -119,10 +122,10 @@ export function OpeningImport({ t, onClose }) {
           throw Error(result.reason || "Row needs review");
         done++;
       }
-      U(done + " opening rows reconciled");
+      U(t(done + " rows saved", done + " வரிகள் சேமிக்கப்பட்டன"));
       R([]);
     } catch (e) {
-      U(done + " rows completed. " + e.message);
+      U(t(done + " rows saved. ", done + " வரிகள் சேமிக்கப்பட்டன. ") + sayError(e, ta));
     } finally {
       B(false);
     }

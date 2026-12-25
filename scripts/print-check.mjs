@@ -154,7 +154,7 @@ async function printer(name, role, ta) {
     return { text, height: h };
   };
   p.open = async (text, tab) => {
-    await page.locator("input[aria-label='Search records']").fill(text);
+    await page.locator(".search input").fill(text);
     await page.locator("tbody tr").first().locator(".row-detail").click();
     await dialog.locator(".paper").waitFor();
   };

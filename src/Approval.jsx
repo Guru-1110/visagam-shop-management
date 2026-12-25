@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { businessDay, deliveryStop, roles, waitingAmount } from "../functions/ledger.js";
 import { creditGivenOn, deliveryFor, unverified, waitingFor } from "./bills.js";
 import { itemText, optionsTa } from "./forms.js";
-import { say } from "./messages.js";
+import { sayError } from "./messages.js";
 import { dateLabel, deviceName, personName } from "./names.js";
 import { submit } from "./store.js";
 import { Badge, Modal, PaymentActions, UsedNumber, rupees } from "./Entry.jsx";
@@ -32,7 +32,7 @@ export function Approval({ row, data, actor, t, ta, act, onSaved, onClose }) {
       onSaved(await submit(type, { ref: w.id, ...p }), type);
       onClose();
     } catch (e) {
-      setError(say(e.message, ta));
+      setError(sayError(e, ta));
     } finally {
       setBusy(false);
     }

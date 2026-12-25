@@ -13,7 +13,7 @@ import {
   usedNumber,
 } from "./bills.js";
 import { forms, itemFields, labels, optionsTa, choices, typedChoices } from "./forms.js";
-import { say } from "./messages.js";
+import { say, sayError, told } from "./messages.js";
 import { dateLabel } from "./names.js";
 import { submit, nextReceipt, hasSms } from "./store.js";
 export { rupees };
@@ -36,7 +36,7 @@ export function Modal({ title, children, onClose, wide = false }) {
         <button
           type="button"
           className="icon-button"
-          aria-label="Close"
+          aria-label={document.documentElement.lang === "ta" ? "மூடு" : "Close"}
           onClick={onClose}
         >
           <X size={19} />
@@ -196,7 +196,7 @@ export function Entry({
         if (["money", "quantity", "number"].includes(kind)) {
           const n = Number(val);
           if (!Number.isFinite(n) || n < 0)
-            throw Error("Check " + labels[key][0]);
+            throw told(t("Check: " + labels[key][0], "சரிபார்க்கவும்: " + labels[key][1]));
           return kind === "money"
             ? Math.round(n * 100)
             : kind === "quantity"
@@ -227,7 +227,7 @@ export function Entry({
       for (const key of ["driver", "supplier", "subject"])
         if (typedChoices.includes(p[key])) delete p[key];
       if (action === "sale") {
-        if (!p.customer) throw Error(t("Enter the customer’s name", "வாடிக்கையாளர் பெயரை உள்ளிடவும்"));
+        if (!p.customer) throw Error("Enter the customer’s name");
         const match = findCustomer(data, p.customer);
         if (match) p.customer = match.id;
         else p.newCustomer = true;
@@ -271,7 +271,7 @@ export function Entry({
       onSaved(result);
       onClose();
     } catch (e) {
-      setError(say(e.message, ta));
+      setError(sayError(e, ta));
     } finally {
       setBusy(false);
     }
@@ -615,7 +615,7 @@ export function PaymentActions({ receipt, load, state, t, ta, act }) {
       await submit(type, { ref: receipt.id, ...p });
       setAsk("");
     } catch (e) {
-      setError(say(e.message, ta));
+      setError(sayError(e, ta));
     } finally {
       setBusy(false);
     }

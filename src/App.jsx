@@ -71,7 +71,8 @@ import {
   waitingBills,
 } from "./bills.js";
 import { forms, optionsTa, refill } from "./forms.js";
-import { nameReasons, say } from "./messages.js";
+import { nameReasons, say, sayError } from "./messages.js";
+import { plainValidity } from "./validity.js";
 import { dateLabel, deviceName, personName, roleName, withNames } from "./names.js";
 import { Badge, Entry, Modal, rupees } from "./Entry.jsx";
 import { PrintBill, PrintReceipt, PrintSlip, PrintStatement, SavedPanel } from "./Paper.jsx";
@@ -177,6 +178,10 @@ const tableNames = {
   members: ["Staff", "ஊழியர்கள்"],
   queue: ["Device queue", "சாதன பதிவுகள்"],
 };
+const statusTa = { posted: "சேமிக்கப்பட்டது", review: "ஆய்வில்", waiting: "காத்திருக்கிறது", open: "திறந்துள்ளது", resolved: "தீர்ந்தது" };
+plainValidity();
+// The sign-in page comes before anyone has chosen a language, so it shows both.
+const both = (error) => sayError(error, false) + " · " + sayError(error, true);
 function Brand() {
   return (
     <img
@@ -193,21 +198,25 @@ function Login({ s }) {
   return (
     <main className="login">
       <Brand />
-      <h1>Shop sign in</h1>
+      <h1>Shop sign in · உள்நுழைவு</h1>
       {s.session ? (
         <>
-          <p>{s.lastError ? "Check shop access" : "Connecting to the shop…"}</p>
+          <p>
+            {s.lastError
+              ? "Not signed in to the shop yet · இன்னும் கடையில் உள்நுழையவில்லை"
+              : "Connecting to the shop… · கடையுடன் இணைக்கிறது…"}
+          </p>
           <code>
             User ID · {s.session.uid}
             <br />
             Device ID · {s.session.device}
           </code>
-          <p>{s.lastError}</p>
+          {s.lastError && <p role="alert">{both(s.lastError)}</p>}
           <button className="button primary" onClick={sync}>
-            Check access
+            Check access · மீண்டும் பார்
           </button>{" "}
           <button className="button secondary" onClick={logout}>
-            Sign out
+            Sign out · வெளியேறு
           </button>
         </>
       ) : (
@@ -219,14 +228,14 @@ function Login({ s }) {
             } catch (e) {
               F(
                 navigator.onLine
-                  ? e.message
+                  ? both(e)
                   : "No signal. Connect to the internet to sign in. · இணைப்பு இல்லை. உள்நுழைய இணையத்துடன் இணைக்கவும்.",
               );
             }
           }}
         >
           <label>
-            Email
+            Email · மின்னஞ்சல்
             <input
               type="email"
               required
@@ -235,7 +244,7 @@ function Login({ s }) {
             />
           </label>
           <label>
-            Password
+            Password · கடவுச்சொல்
             <input
               type="password"
               required
@@ -243,8 +252,8 @@ function Login({ s }) {
               onChange={(e) => P(e.target.value)}
             />
           </label>
-          <button className="button primary">Sign in</button>
-          {err && <p>{err}</p>}
+          <button className="button primary">Sign in · உள்நுழை</button>
+          {err && <p role="alert">{err}</p>}
         </form>
       )}
       <button className="text-btn" onClick={() => location.replace("/?mode=demo#practice")}>
@@ -415,7 +424,7 @@ function Dashboard({ data, ta, t, go, act, actor }) {
               <h2>{t("Sales & collections", "விற்பனை மற்றும் வசூல்")}</h2>
             </div>
             <select
-              aria-label="Chart period"
+              aria-label={t("Chart period", "வரைபடக் காலம்")}
               className="period"
               value={period}
               onChange={(e) => setPeriod(Number(e.target.value))}
@@ -694,13 +703,13 @@ function columns(table, data, ta) {
         "வேறுபாடு",
         (r) => (r.variance == null ? "—" : M(r.variance)),
       ],
-      ["Exceptions", "விதிவிலக்குகள்", (r) => r.reason || "—"],
+      ["Reason", "காரணம்", (r) => r.reason || "—"],
     ],
     events: [
       ["Entry", "பதிவு", (r) => entry(r.type)],
       ["Date", "தேதி", (r) => D(r.day)],
       ["By", "பதிவாளர்", (r) => P(r.uid)],
-      ["Status", "நிலை", (r) => r.status],
+      ["Status", "நிலை", (r) => (ta && statusTa[r.status]) || r.status],
     ],
     members: [
       ["Name", "பெயர்", (r) => P(r.id)],
@@ -718,7 +727,7 @@ function columns(table, data, ta) {
       ["Date", "தேதி", (r) => D(r.day)],
       ["By", "பதிவாளர்", (r) => P(r.uid)],
       ["Reason", "காரணம்", (r) => say(r.reason, ta) || "—"],
-      ["Status", "நிலை", (r) => r.status],
+      ["Status", "நிலை", (r) => (ta && statusTa[r.status]) || r.status],
     ],
   };
   const basic = {
@@ -816,7 +825,7 @@ function Register({ table, rows, data, t, ta, act, canRename }) {
             {cols.map(([en, tm]) => (
               <th key={en}>{ta ? tm : en}</th>
             ))}
-            <th aria-label="Details" />
+            <th aria-label={ta ? "விவரம்" : "Details"} />
           </tr>
         </thead>
         <tbody>
@@ -905,7 +914,7 @@ function Access({ onClose, t, ta, data }) {
             });
             onClose();
           } catch (e) {
-            E(say(e.message, ta));
+            E(sayError(e, ta));
             B(false);
           }
         }}
@@ -1078,7 +1087,7 @@ function Backup({ t, ta, actor, onClose }) {
         `நகல் சரிபார்க்கப்பட்டது: ${records.length} பதிவுகள். அது Downloads கோப்புறையில் உள்ளது. USB அல்லது வேறு கணினியில் பிரதி எடுக்கவும்.`));
       void sync();
     } catch (error) {
-      setMessage(say(error.message, ta));
+      setMessage(sayError(error, ta));
     } finally {
       setBusy(false);
     }
@@ -1115,7 +1124,7 @@ export default function App() {
     const unsub = subscribe(() => setState({ ...snapshot() }));
     init()
       .then(() => setState({ ...snapshot() }))
-      .catch((e) => S(e.message));
+      .catch((e) => S(both(e)));
     const change = () => O(navigator.onLine);
     window.addEventListener("online", change);
     window.addEventListener("offline", change);
@@ -1135,6 +1144,10 @@ export default function App() {
     document.documentElement.lang = ta ? "ta" : "en";
     localStorage.setItem("visagam-lang", ta ? "ta" : "en");
   }, [ta]);
+  const open = Boolean(state.cache?.data);
+  useEffect(() => {
+    document.documentElement.dataset.lang = open ? (ta ? "ta" : "en") : "both";
+  }, [ta, open]);
   useEffect(() => {
     if (toast) {
       const id = setTimeout(() => S(""), 6000);
@@ -1183,7 +1196,7 @@ export default function App() {
     ) : (
       <div className="login">
         <Brand />
-        <p>{toast || "Opening practice workspace…"}</p>
+        <p>{toast || "Opening the practice shop… · பயிற்சிக் கடை திறக்கிறது…"}</p>
       </div>
     );
   const current = available.find((x) => x[0] === page) || pages[0],
@@ -1262,7 +1275,7 @@ export default function App() {
       {mobile && (
         <button
           className="scrim"
-          aria-label="Close navigation"
+          aria-label={t("Close navigation", "பட்டியலை மூடு")}
           onClick={() => N(false)}
         />
       )}
@@ -1300,7 +1313,7 @@ export default function App() {
               <small>{roleName(actor.role, ta)}</small>
             </div>
             {live && (
-              <button aria-label="Sign out" onClick={logout}>
+              <button aria-label={t("Sign out", "வெளியேறு")} onClick={logout}>
                 <LogOut size={16} />
               </button>
             )}
@@ -1312,7 +1325,7 @@ export default function App() {
           <div className="crumb">
             <button
               className="mobile-toggle icon-button"
-              aria-label="Open navigation"
+              aria-label={t("Open navigation", "பட்டியலைத் திற")}
               onClick={() => N(true)}
             >
               <Menu size={20} />
@@ -1418,7 +1431,7 @@ export default function App() {
             <div className="notice">
               <span>
                 {[
-                  say(state.lastError, ta),
+                  sayError(state.lastError, ta),
                   queue.length > 0 &&
                     queue.length +
                       " " +
@@ -1558,7 +1571,7 @@ export default function App() {
                   <label className="search">
                     <Search size={15} />
                     <input
-                      aria-label="Search records"
+                      aria-label={t("Search records", "தேடுக")}
                       placeholder={t("Search records", "தேடுக")}
                       value={q}
                       onChange={(e) => Q(e.target.value)}
@@ -1621,7 +1634,7 @@ export default function App() {
             onClose={() => A(null)}
           />
         ) : modal.id === "import" ? (
-          <OpeningImport t={t} onClose={() => A(null)} />
+          <OpeningImport t={t} ta={ta} onClose={() => A(null)} />
         ) : modal.id === "approval" ? (
           <Approval
             {...{ row: modal.row, data, actor, t, ta, act }}
@@ -1687,7 +1700,7 @@ export default function App() {
                 className="button secondary"
                 onClick={() =>
                   getAttachment(modal.row, data, actor).catch((e) =>
-                    S(e.message),
+                    S(sayError(e, ta)),
                   )
                 }
               >
@@ -1708,7 +1721,7 @@ export default function App() {
                   download("visagam-device-queue.json", await exportQueue())
                 }
               >
-                Export device records
+                {t("Export device records", "சாதனப் பதிவுகளைப் பதிவிறக்கு")}
               </button>
             )}
             {modal.table === "queue" && modal.row.state === "rejected" && (
@@ -1725,7 +1738,7 @@ export default function App() {
                       ),
                     );
                   } catch (e) {
-                    S(e.message);
+                    S(sayError(e, ta));
                   }
                 }}
               >
@@ -1772,7 +1785,7 @@ export default function App() {
         <div className="toast" role="status">
           <Check size={16} />
           {toast}
-          <button onClick={() => S("")} aria-label="Dismiss">
+          <button onClick={() => S("")} aria-label={t("Dismiss", "மூடு")}>
             <X size={14} />
           </button>
         </div>

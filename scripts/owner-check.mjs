@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { businessDay } from "../functions/ledger.js";
-import { counter, of, phoneBox, reference, runChecks, setup, shop } from "../tests/support/shop-app.mjs";
+import { counter, of, phone, phoneBox, reference, runChecks, setup, shop, signInForm } from "../tests/support/shop-app.mjs";
 
 const day = (n) => businessDay(new Date(Date.now() + n * 86400000));
 await setup("policy", { scope: "Pilot", stage: "2" });
@@ -49,6 +49,49 @@ const checks = {
     const row = list.locator("tbody tr").filter({ hasText: "New buyer" });
     assert.match(await row.innerText(), new RegExp(`${bills[0].bill}[^]*₹20,000[^]*Cashier`));
     assert.deepEqual([...c.errors, ...o.errors], []);
+  },
+  "an empty box, a wrong password and a refusal are told in simple English and Tamil": async () => {
+    const c = await counter("selvi"),
+      { page, dialog } = c,
+      tamil = /[\u0B80-\u0BFF]/;
+    // The words the browser shows next to a box, after Save is pressed.
+    const told = async (box, value) => {
+      await box.fill(value);
+      await dialog.locator(".modal-foot .primary").click();
+      return box.evaluate((x) => x.validationMessage);
+    };
+    await c.newBill("Words buyer", 1);
+    const quantity = c.box("Quantity");
+    assert.equal(await told(quantity, ""), "Fill in this box");
+    assert.equal(await told(quantity, "-2"), "Enter 0 or more");
+    assert.equal(await told(quantity, "1.2345"), "Too many digits after the point");
+    await quantity.fill("1");
+    await c.press("Paid in full · Cash");
+    await c.send(); // A box that was wrong does not stay wrong.
+    await page.getByRole("button", { name: "தமிழ்" }).click();
+    await page.getByRole("button", { name: "புதிய பில்" }).first().click();
+    await dialog.waitFor();
+    assert.match(await told(dialog.locator("input[list=list-customer]"), ""), tamil);
+    // The bill has no payment and is not "Pay later", so the rules refuse it.
+    await dialog.locator("input[list=list-customer]").fill("Words buyer");
+    await dialog.locator("input[type=number]").first().fill("1");
+    await dialog.getByText("கட்டுமான இடம்").locator("..").locator("input").fill("Lake Road");
+    await dialog.locator(".modal-foot .primary").click();
+    const error = dialog.getByRole("alert").filter({ hasText: tamil });
+    await error.waitFor();
+    assert.match(await error.innerText(), /^[^A-Za-z]+$/);
+    assert.deepEqual(c.errors, []);
+    // The sign-in page comes before the language, so it shows both.
+    const wrong = await phone("wrong-password");
+    await wrong.page.getByRole("button", { name: /Open navigation/ }).click();
+    await wrong.page.getByRole("button", { name: "Sign out" }).click();
+    await wrong.page.getByRole("button", { name: "Sign in" }).click();
+    const email = wrong.page.getByLabel("Email");
+    assert.match(await email.evaluate((x) => x.validationMessage), /^Fill in this box · [\u0B80-\u0BFF]/);
+    await email.fill("wrong-password@example.test");
+    await signInForm(wrong.page).fill("not this one");
+    await wrong.page.getByRole("button", { name: "Sign in" }).click();
+    await wrong.page.getByText(/^The email or password is wrong · [\u0B80-\u0BFF]/).waitFor();
   },
   "payments to verify: count, customer, amount, number, time and who; one tap for Verified": async () => {
     const [c, o] = await Promise.all([counter("mala"), counter("amma", "deputy")]);

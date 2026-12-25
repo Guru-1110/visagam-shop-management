@@ -5,7 +5,7 @@ import { businessDay, languages, roles } from "../functions/ledger.js";
 import { rupees } from "./bills.js";
 import { Modal } from "./Entry.jsx";
 import { optionsTa } from "./forms.js";
-import { say } from "./messages.js";
+import { say, sayError } from "./messages.js";
 import { dateLabel } from "./names.js";
 import { dues, messageFor, reminders, whatsappLink } from "./reminders.js";
 import { live, refresh, submit } from "./store.js";
@@ -57,7 +57,7 @@ export function Message({ ask, data, updated, online, t, ta, act, onClose }) {
     setOpened(true);
     // The entry is kept on this phone first, so it is not lost when WhatsApp comes to the front.
     submit("reminder", { customer: message.customer, kind: ask.kind, bills: message.bills }, today, null, false).catch(
-      (e) => setError(say(e.message, ta)),
+      (e) => setError(sayError(e, ta)),
     );
   };
   const edit = () =>

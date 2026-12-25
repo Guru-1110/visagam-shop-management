@@ -4,7 +4,7 @@ import { Download, FileUp } from "lucide-react";
 import { businessDay } from "../functions/ledger.js";
 import { csvText, exportList, lists, readImport, template } from "./csv.js";
 import { Modal, rupees } from "./Entry.jsx";
-import { say } from "./messages.js";
+import { say, sayError } from "./messages.js";
 import { dateLabel } from "./names.js";
 import { refresh, submit } from "./store.js";
 
@@ -35,7 +35,7 @@ export function ImportCustomers({ data, t, ta, onSaved, onClose }) {
       await refresh();
       setFile(new Uint8Array(await chosen.arrayBuffer()));
     } catch (e) {
-      setError(say(e.message, ta));
+      setError(sayError(e, ta));
     } finally {
       setBusy(false);
       // The same file can be chosen again after it is corrected.
@@ -50,7 +50,7 @@ export function ImportCustomers({ data, t, ta, onSaved, onClose }) {
       onSaved(rows.length);
       onClose();
     } catch (e) {
-      setError(say(e.message, ta));
+      setError(sayError(e, ta));
     } finally {
       setBusy(false);
     }

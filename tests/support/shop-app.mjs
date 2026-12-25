@@ -80,7 +80,7 @@ export async function phone(name, { clock = false, role = "cashier", approved } 
   await self.open();
   await self.signIn();
   // Wait until the server has refused this new phone, then approve it.
-  await self.page.getByText("Check shop access").waitFor();
+  await self.page.getByText("Not signed in to the shop yet").waitFor();
   who.device = await self.page.evaluate(
     (uid) => localStorage.getItem("visagam-device-" + uid),
     who.uid,
@@ -110,7 +110,7 @@ export async function person(name, role) {
     dialog,
     box,
     go: async (title) => {
-      await page.getByRole("button", { name: /Open navigation/ }).click();
+      await page.getByRole("button", { name: /Open navigation|பட்டியலைத் திற/ }).click();
       await page.locator(".sidebar").getByRole("button", { name: title }).click();
     },
     tab: (title) => page.locator(".tabs").getByRole("button", { name: title, exact: true }).click(),
