@@ -46,14 +46,26 @@ async function ownerPhone(name) {
       return text();
     },
     // Follows the link as a tap does, and returns the chat and the words WhatsApp gets.
-    openChat: async () => {
+    openChat: async (lang = "English") => {
+      const tab = dialog.getByRole("tab", { name: lang === "Tamil" ? "தமிழ்" : "English" });
+      await tab.click();
+      assert.equal(await tab.getAttribute("aria-selected"), "true");
       const words = await text(),
         // Chrome can be slow to start a window on a busy computer. That is not the app's fault,
         // so the tap is checked first and the window gets more time. It must still open.
         opening = page.waitForEvent("popup", { timeout: 30000 });
       opening.catch(() => {});
-      await dialog.getByRole("link", { name: "Open WhatsApp" }).click();
-      await dialog.getByText("Reminder opened").waitFor();
+      const link = dialog.getByRole("link", { name: "Send in " + lang });
+      assert.equal(await link.getAttribute("target"), "_blank");
+      assert.equal(new URL(await link.getAttribute("href")).searchParams.get("text"), words);
+      // Each link works even while the other tab is selected.
+      await dialog.getByRole("tab", { name: lang === "Tamil" ? "English" : "தமிழ்" }).click();
+      assert.notEqual(await text(), words);
+      await link.click();
+      await dialog.locator(".message-opened").waitFor();
+      const stamp = dialog.locator(`time[data-language="${lang}"]`);
+      assert.match(await stamp.innerText(), /\d{1,2}:\d\d/);
+      assert.equal(await dialog.getByRole("link").count(), 2);
       const popup = await opening;
       await popup.waitForURL(/wa\.me/);
       const url = new URL(popup.url());
@@ -116,7 +128,10 @@ const checks = {
     await o.row("Fresh dues").getByText("₹500").waitFor();
     // A payment is taken on another phone. The message must already know it.
     await cash("Fresh dues", 200);
-    const words = await o.ask(o.row("Fresh dues"));
+    await o.ask(o.row("Fresh dues"));
+    await dialog.getByRole("link", { name: "Send in Tamil" }).waitFor();
+    assert.equal(await dialog.getByRole("tab", { selected: true }).innerText(), "English");
+    const words = await o.text();
     assert.match(words, /₹300 is past the due date/);
     assert.match(words, /Total remaining: ₹550/);
     assert.equal(await dialog.getByText("No connection to the shop.").count(), 0);
@@ -130,9 +145,41 @@ const checks = {
     await until(() => shop.table("customers")["Fresh dues"].reminded === day(0), "the reminder is recorded");
     assert.deepEqual(money(), before, "no money moved");
     assert.equal(events().filter((e) => e.type === "reminder" && e.p.customer === "Fresh dues").length, 1);
+    // After posting, the queue is empty before the updated ledger reaches the phone.
+    // Hold that response so a tick disappearing in the gap is caught reliably.
+    let release, fetching = false;
+    const held = new Promise((done) => { release = done; });
+    await o.ctx.route(shop.url + "/functions/**", async (route) => {
+      const req = route.request();
+      if (req.method() === "POST" && req.postDataJSON().method === "workspace") {
+        fetching = true;
+        await held;
+      }
+      await route.continue();
+    });
+    try {
+      assert.equal(await o.openChat("Tamil"), "https://wa.me/919876543210");
+      await until(() => fetching, "the updated ledger is requested");
+      assert.equal(await dialog.locator("time").count(), 2, "both ticks stay visible while syncing");
+    } finally {
+      release();
+    }
+    await until(() => events().some((e) => e.type === "reminder" && e.p.customer === "Fresh dues" && e.p.lang === "Tamil"), "Tamil is saved");
+    assert.equal(shop.table("customers")["Fresh dues"].lang, "English");
     assert(!/\bsent\b(?!\.)/i.test((await dialog.innerText()).replace("cannot see if it was sent", "")), "never called sent");
     await o.close();
     await o.row("Fresh dues").getByText("Reminder opened").waitFor();
+    await o.refresh();
+    await o.go("Dues");
+    await o.ask(o.row("Fresh dues"));
+    assert.equal(await dialog.locator("time").count(), 2, "opening times survive a reload");
+    await o.close();
+    await o.go("Shop settings");
+    const audit = page.locator("tbody tr").filter({ hasText: "Fresh dues" }).filter({ hasText: "Reminder opened" });
+    await audit.first().waitFor();
+    assert.equal(await audit.count(), 1, "one daily reminder");
+    assert.match(await audit.innerText(), /தமிழ்/);
+    assert.match(await audit.innerText(), /English/);
     assert.deepEqual(o.errors, []);
   },
   "a slow server: the message waits 10 seconds for the latest dues, then one tap opens WhatsApp at once": async () => {
@@ -154,7 +201,7 @@ const checks = {
     await dialog.getByText("Getting the latest dues…").waitFor();
     assert.equal(await dialog.getByRole("link").count(), 0, "old dues cannot be sent by mistake");
     assert(await dialog.getByRole("button", { name: "Please wait…" }).isDisabled());
-    const link = dialog.getByRole("link", { name: "Open WhatsApp" });
+    const link = dialog.getByRole("link", { name: "Send in English" });
     await link.waitFor({ timeout: 15000 });
     assert(Date.now() - asked >= 10000 && answers > 0, "the server really took 10 seconds");
     assert.match(await o.text(), /₹500 is past the due date/, "the payment is in the message");
@@ -183,7 +230,7 @@ const checks = {
     await o.go("Dues");
     await ctx.route(shop.url + "/functions/**", () => {});
     await o.ask(o.row("Dead line"));
-    await dialog.getByRole("link", { name: "Open WhatsApp" }).waitFor({ timeout: 25000 });
+    await dialog.getByRole("link", { name: "Send in English" }).waitFor({ timeout: 25000 });
     await dialog.getByRole("alert").getByText("No connection to the shop.").waitFor();
     assert.deepEqual(o.errors, []);
   },
@@ -196,9 +243,9 @@ const checks = {
     await o.ask(o.row("No signal"));
     const warning = await dialog.getByRole("alert").innerText();
     assert.match(warning, /No connection to the shop\. These dues were last updated on \d{1,2} \w{3,4},? \d{1,2}:\d{2} [ap]m\. Newer payments may be missing/);
-    const [popup] = await Promise.all([page.waitForEvent("popup"), dialog.getByRole("link", { name: "Open WhatsApp" }).click()]);
+    const [popup] = await Promise.all([page.waitForEvent("popup"), dialog.getByRole("link", { name: "Send in English" }).click()]);
     await popup.close();
-    await dialog.getByText("Reminder opened").waitFor();
+    await dialog.locator(".message-opened").waitFor();
     assert.equal(shop.table("customers")["No signal"].reminded, undefined);
     // The signal returns while the message is open, so the warning goes away by itself.
     await ctx.setOffline(false);
@@ -223,6 +270,8 @@ const checks = {
     const bill = Object.values(shop.table("loads")).find((l) => l.customer === "No number");
     let words = await o.ask(panel);
     for (const part of ["வணக்கம் No number", bill.bill, "மொத்தம்: ₹3,000", "செலுத்தியது: ₹1,000", "மீதி: ₹2,000"]) assert(words.includes(part), part + " in " + words);
+    assert.equal(await dialog.getByRole("tab", { selected: true }).innerText(), "தமிழ்");
+    assert.equal(await o.openChat("Tamil"), "https://wa.me/919876511111");
     assert.equal(await o.openChat(), "https://wa.me/919876511111");
     await o.close();
     await until(() => shop.table("loads")[bill.id].messaged === day(0), "the bill is noted");
@@ -241,6 +290,7 @@ const checks = {
     await dialog.getByText("Thank you. We received ₹500").waitFor();
     words = await o.text();
     assert.match(words, /New balance: ₹1,500/);
+    for (const lang of ["Tamil", "English"]) assert.equal(await o.openChat(lang), "https://wa.me/919876511111");
     assert.equal(shop.table("customers")["No number"].limit, 100000000);
     await o.close();
 
@@ -256,11 +306,11 @@ const checks = {
     await dialog.getByRole("button", { name: "Add phone number" }).click();
     await dialog.locator("label").filter({ hasText: /phone/i }).locator("input").first().fill("+91 98765 22222");
     await dialog.getByRole("button", { name: "Save entry" }).click();
-    await dialog.getByRole("link", { name: "Open WhatsApp" }).waitFor();
+    await dialog.getByRole("link", { name: "Send in English" }).waitFor();
     assert.equal(await o.openChat(), "https://wa.me/919876522222");
     assert.deepEqual(o.errors, []);
   },
-  "no message for a cancelled bill, except once to say so when it was opened before": async () => {
+  "a previously shared bill can be marked cancelled in both languages": async () => {
     await setup("customer", { customer: "Cancelled buyer", limit: 100000000, phone: "9876533333", lang: "English" });
     const o = await ownerPhone("cancel-owner"),
       { page, dialog } = o,
@@ -295,6 +345,7 @@ const checks = {
     const words = await o.ask(panel, "Tell the customer it is cancelled");
     assert.match(words, new RegExp("This bill is cancelled: " + seen + " \\(₹1,000\\)"));
     assert.equal(await o.openChat(), "https://wa.me/919876533333");
+    assert.equal(await o.openChat("Tamil"), "https://wa.me/919876533333");
     await o.close();
     await until(() => shop.table("loads")["CX-1"].cancelTold, "the cancel message is noted");
     await o.refresh();
@@ -320,7 +371,8 @@ const checks = {
     for (const part of [".remind-panel", ".dues-table"]) assert.equal(english(await page.locator(part).innerText()), null, part);
     await o.row("தமிழ் வாங்குபவர்").getByRole("button", { name: "வாட்ஸ்அப்பில் அனுப்பு" }).click();
     await dialog.locator(".message-text").waitFor();
-    assert.equal(english((await dialog.innerText()).replace("Visagam Building Materials", "")), null);
+    await dialog.getByRole("link", { name: "தமிழில் அனுப்பு" }).waitFor();
+    assert.equal(english((await dialog.innerText()).replace("Visagam Building Materials", "").replace("English", "")), null);
     const wide = await dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((x) => x.getBoundingClientRect().right > innerWidth + 1).length);
     assert.equal(wide, 0, "nothing is cut off at 320 px");
     if (process.env.LOOK_OUT) {

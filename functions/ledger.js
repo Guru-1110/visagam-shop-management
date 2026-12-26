@@ -702,17 +702,26 @@ export async function post(db, e, actor, now = Date.now()) {
     return record("posted");
   }
   // The owner opened a ready message in WhatsApp. Nobody can see here if it was really sent, so
-  // only the date it was opened is kept. It moves no money and starts no day, like a print.
+  // keep the opening date and time. Older phones did not record the language.
   if (type === "reminder") {
     const kind = option(p.kind, ["bill", "paid", "due", "cancelled"]),
       c = await db.get("customers", name(p.customer));
+    if (p.lang !== undefined) {
+      option(p.lang, languages);
+      audit.openedAt = Number.isSafeInteger(e.created) && e.created > 0 && e.created <= now &&
+        businessDay(new Date(e.created)) === day ? e.created : now;
+    }
     if (!c) return review("Choose a saved customer");
     const later = (saved) => (saved > day ? saved : day),
       field = kind === "cancelled" ? "cancelTold" : "messaged";
     if (kind === "due") db.set("customers", c.id, { ...c, reminded: later(c.reminded) });
     for (const id of Array.isArray(p.bills) ? p.bills : []) {
       const l = await db.get("loads", name(id));
-      if (l?.customer === c.id) db.set("loads", l.id, { ...l, [field]: later(l[field]) });
+      if (l?.customer !== c.id) continue;
+      const next = { ...l, [field]: later(l[field]) };
+      if (kind === "cancelled" && p.lang)
+        next.cancelLanguages = [...new Set([...(l.cancelLanguages || []), p.lang])];
+      db.set("loads", l.id, next);
     }
     return record("posted");
   }

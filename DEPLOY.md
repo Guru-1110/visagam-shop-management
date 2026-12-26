@@ -146,14 +146,14 @@ You must see two lines that start with `PASS`.
 
 **For the tests in steps 6 and 7,** add one material (**Material setup**), one slip book for yourself (**Assign slip book**), and one customer called `Test` with **your own** WhatsApp number (**Customer account**).
 
-## 6. Send one real WhatsApp message to yourself
+## 6. Check both WhatsApp messages using your own number
 
 1. On the owner's phone: **New bill** → customer `Test` → **Pay later** → due date today → **Save entry**.
-2. Select **Send on WhatsApp**. Read the message on the screen: name, bill number, amount and due date.
-3. Wait until the button says **Open WhatsApp**, then tap it. WhatsApp must open a chat with **your own number**, with the message already typed.
-4. Press **Send** in WhatsApp. The app never sends by itself.
-5. Check on the receiving phone: Tamil letters are correct and the amount is right.
-6. Do it again from **Dues** → `Test`, in the other language.
+2. Select **Send on WhatsApp**. Compare the **தமிழ்** and **English** tabs. The customer name, bill number, amount and due date must match.
+3. Tap **Send in Tamil**. WhatsApp must open a chat with **your own number** and just the Tamil message. Check the Tamil letters before pressing **Send** in WhatsApp.
+4. Return to the app. The window must still be open, with a tick and time beside Tamil. The tick means you opened WhatsApp. The app cannot confirm delivery.
+5. Tap **Send in English**. Check the English message, send it to yourself and return. Both languages should now have a tick and time.
+6. Repeat from **Dues** → `Test`. Both openings should appear together in one reminder for the day in **Shop settings** → **Audit log**.
 7. Test one UPI payment: **Record payment** → `Test` → UPI. The message must say the money is being verified. Then select **Verified** on the home page. The next message must show it as paid.
 
 If the wrong chat opens, check the customer's number. Ten digits are taken as an Indian number.

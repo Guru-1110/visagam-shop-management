@@ -4,10 +4,9 @@ import { Check, MessageCircle } from "lucide-react";
 import { businessDay, languages, roles } from "../functions/ledger.js";
 import { rupees } from "./bills.js";
 import { Modal } from "./Entry.jsx";
-import { optionsTa } from "./forms.js";
 import { say, sayError } from "./messages.js";
 import { dateLabel } from "./names.js";
-import { dues, messageFor, reminders, whatsappLink } from "./reminders.js";
+import { dues, messageFor, reminderKey, reminderRows, reminders, whatsappLink } from "./reminders.js";
 import { live, refresh, submit } from "./store.js";
 
 const about = {
@@ -32,12 +31,14 @@ export function SendButton({ ask, opened, label, act, t, ta }) {
   );
 }
 
-export function Message({ ask, data, updated, online, t, ta, act, onClose }) {
-  // The message shows at once. Its button works when the dues are from after this moment,
+const tabName = { Tamil: "தமிழ்", English: "English" };
+export function Message({ ask, data, queue, updated, online, t, ta, act, onClose }) {
+  // Both previews are available immediately. The links work after a fresh sync,
   // or when they could not be fetched and the warning shows.
   const [since] = useState(Date.now),
     [asking, setAsking] = useState(true),
-    [opened, setOpened] = useState(false),
+    [selected, select] = useState(null),
+    [taps, setTaps] = useState({}),
     [error, setError] = useState("");
   const fresh = online && (!live || updated >= since),
     waiting = asking && !fresh;
@@ -52,11 +53,29 @@ export function Message({ ask, data, updated, online, t, ta, act, onClose }) {
   const today = businessDay(),
     message = messageFor(data, ask, { today, ...about }),
     customer = data.customers[message.customer],
-    link = message.text && whatsappLink(message.phone, message.text);
-  const note = () => {
-    setOpened(true);
+    active = selected || message.lang,
+    details = { customer: message.customer, kind: ask.kind, ref: ask.ref, bills: message.bills },
+    key = reminderKey(today, details);
+  // Include local entries while the phone is offline or waiting for acknowledgement.
+  const recorded = React.useMemo(() => {
+    const relevant = (e) => e.type === "reminder" && e.p.lang && reminderKey(e.day, e.p) === key;
+    const saved = Object.values(data.events).filter(relevant);
+    const pending = queue.filter((e) => e.state !== "rejected" && relevant(e))
+      .map((e) => ({ ...e, status: "posted", at: e.created }));
+    return reminderRows([...saved, ...pending]).find((row) => row.opened)?.opened || {};
+  }, [data.events, queue, key]);
+  // A posted entry leaves the queue before the new workspace arrives. Keep the
+  // tap visible throughout that gap, even if WhatsApp takes focus immediately.
+  const history = { ...recorded, ...(taps.key === key && taps.times) };
+  const note = (lang) => {
+    const at = Date.now();
+    setTaps((previous) => ({
+      key,
+      times: { ...(previous.key === key && previous.times), [lang]: at },
+    }));
+    setError("");
     // The entry is kept on this phone first, so it is not lost when WhatsApp comes to the front.
-    submit("reminder", { customer: message.customer, kind: ask.kind, bills: message.bills }, today, null, false).catch(
+    submit("reminder", { ...details, lang }, today, null, false).catch(
       (e) => setError(sayError(e, ta)),
     );
   };
@@ -107,23 +126,39 @@ export function Message({ ask, data, updated, online, t, ta, act, onClose }) {
             <p className="message-to">
               <span>
                 {t("To", "பெறுநர்")}: <b>{message.name}</b>
-                {link && <> · <span className="whole">+{message.phone}</span></>}
+                {message.phone && <> · <span className="whole">+{message.phone}</span></>}
               </span>
-              <span>{ta ? optionsTa[message.lang] : message.lang}</span>
               <button className="text-btn" onClick={edit}>
                 {t("Change phone or language", "எண் அல்லது மொழியை மாற்று")}
               </button>
             </p>
-            {/* It is shown exactly as WhatsApp will get it. */}
-            <pre className="message-text" lang={message.lang === "English" ? "en" : "ta"}>{message.text}</pre>
-            {!link && (
+            <div className="message-tabs" role="tablist" aria-label={t("Message language", "செய்தி மொழி")}>
+              {languages.map((lang) => (
+                <button key={lang} id={"tab-" + lang} role="tab" aria-selected={active === lang}
+                  aria-controls="message-preview" tabIndex={active === lang ? 0 : -1}
+                  onClick={() => select(lang)}
+                  onKeyDown={(e) => {
+                    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+                    e.preventDefault();
+                    const first = e.key === "Home" || (e.key !== "End" && lang === "English");
+                    select(first ? "Tamil" : "English");
+                    const tabs = e.currentTarget.parentElement;
+                    (first ? tabs.firstElementChild : tabs.lastElementChild).focus();
+                  }}>
+                  {tabName[lang]}
+                </button>
+              ))}
+            </div>
+            <pre id="message-preview" role="tabpanel" aria-labelledby={"tab-" + active}
+              className="message-text" lang={active === "English" ? "en" : "ta"}>{message.texts[active]}</pre>
+            {!message.phone && (
               <p className="callout" role="alert">
                 {t("This customer has no phone number. Add it first.", "இந்த வாடிக்கையாளருக்கு தொலைபேசி எண் இல்லை. முதலில் அதைச் சேர்க்கவும்.")}
               </p>
             )}
           </>
         )}
-        {opened && !error && (
+        {Object.keys(history).length > 0 && (
           <p className="message-opened" role="status">
             <Check size={16} /> {t("Reminder opened", "நினைவூட்டல் திறக்கப்பட்டது")} · {dateLabel(today, ta)}.{" "}
             {live && t("Press Send in WhatsApp. This app cannot see if it was sent.", "வாட்ஸ்அப்பில் அனுப்பு பொத்தானை அழுத்தவும். அனுப்பியதா என்பதை இந்த ஆப் அறியாது.")}
@@ -131,21 +166,38 @@ export function Message({ ask, data, updated, online, t, ta, act, onClose }) {
         )}
         {error && <p className="error" role="alert">{error}</p>}
       </div>
-      <div className="modal-foot">
+      <div className="modal-foot message-foot">
         <button className="button secondary" onClick={onClose}>{t("Close", "மூடு")}</button>
         {message.text &&
-          (!link ? (
+          (!message.phone ? (
             <button className="button primary" onClick={edit}>{t("Add phone number", "தொலைபேசி எண்ணைச் சேர்")}</button>
           ) : waiting ? (
             <button className="button primary" disabled>{t("Please wait…", "காத்திருக்கவும்…")}</button>
-          ) : live ? (
-            // A plain link, so the phone opens WhatsApp straight from the tap.
-            <a className="button primary" href={link} target="_blank" rel="noreferrer" onClick={note}>
-              <MessageCircle size={18} />
-              {t("Open WhatsApp", "வாட்ஸ்அப்பைத் திற")}
-            </a>
           ) : (
-            <button className="button primary" onClick={note}>{t("Mark as opened (demo)", "திறந்ததாகக் குறி (மாதிரி)")}</button>
+            <div className="message-actions">
+              {languages.map((lang) => (
+                <div key={lang}>
+                  {live ? (
+                    <a className="button primary" href={whatsappLink(message.phone, message.texts[lang])}
+                      target="_blank" rel="noreferrer" onClick={() => note(lang)}>
+                      {lang === "Tamil" ? t("Send in Tamil", "தமிழில் அனுப்பு") : t("Send in English", "ஆங்கிலத்தில் அனுப்பு")}
+                    </a>
+                  ) : (
+                    <button className="button primary" onClick={() => note(lang)}>
+                      {lang === "Tamil" ? t("Mark Tamil as opened (demo)", "தமிழைத் திறந்ததாகக் குறி (மாதிரி)") :
+                        t("Mark English as opened (demo)", "ஆங்கிலத்தைத் திறந்ததாகக் குறி (மாதிரி)")}
+                    </button>
+                  )}
+                  {history[lang] && (
+                    <time data-language={lang} dateTime={new Date(history[lang]).toISOString()}>
+                      <Check size={15} /> {new Date(history[lang]).toLocaleTimeString(ta ? "ta-IN" : "en-IN", {
+                        timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false,
+                      })}
+                    </time>
+                  )}
+                </div>
+              ))}
+            </div>
           ))}
       </div>
     </Modal>

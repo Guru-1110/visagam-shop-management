@@ -325,8 +325,12 @@ const checks = {
     await dialog.getByText("WhatsApp is never opened").waitFor();
     assert.match(await dialog.locator(".message-text").innerText(), /வணக்கம் Karthik Traders[^]*95 நாள் தாமதம்[^]*மொத்த நிலுவை: ₹20,500/);
     assert.equal(await dialog.locator("a").count(), 0, "there is no link to follow");
-    await dialog.getByRole("button", { name: "Mark as opened (demo)" }).click();
-    await dialog.getByText("Reminder opened").waitFor();
+    await dialog.getByRole("tab", { name: "English" }).click();
+    assert.match(await dialog.locator(".message-text").innerText(), /Dear Karthik Traders[^]*95 days late[^]*Total remaining: ₹20,500/);
+    for (const lang of ["Tamil", "English"])
+      await dialog.getByRole("button", { name: "Mark " + lang + " as opened (demo)" }).click();
+    await dialog.locator(".message-opened").waitFor();
+    assert.equal(await dialog.locator("time").count(), 2);
     await dialog.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
     await row("Karthik Traders").getByText("Reminder opened").waitFor();
     await row("Rani Tea Stall").getByRole("button", { name: "Send on WhatsApp" }).click();

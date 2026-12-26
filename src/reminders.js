@@ -102,8 +102,27 @@ export function messageFor(data, { kind, ref, customer }, { today, shop, phone }
   const row = duesOf(data, id, billsOf(data).filter((b) => b.customer === id && b.due > 0), today);
   if (kind === "due" && !row.due) return problem("This customer has nothing due");
 
-  const lang = c.lang || languages[0],
-    t = (en, ta) => (lang === "English" ? en : ta),
+  // Both translations use the same ledger snapshot and the same list of bills.
+  const listed = row.bills.slice(0, mostBills),
+    rest = row.bills.slice(mostBills),
+    bills = bill ? [bill] : listed,
+    lang = languages.includes(c.lang) ? c.lang : languages[0],
+    details = { kind, shop, phone, today, receipt, bill, row, listed, rest, data, id },
+    texts = Object.fromEntries(languages.map((language) => [language, renderMessage(details, language)]));
+  return {
+    customer: id,
+    name: row.name,
+    phone: whatsappNumber(row.phone),
+    lang,
+    paused: row.paused && row.promise,
+    bills: bills.map((b) => b.id),
+    texts,
+    text: texts[lang],
+  };
+}
+
+function renderMessage({ kind, shop, phone, today, receipt, bill, row, listed, rest, data, id }, lang) {
+  const t = (en, ta) => (lang === "English" ? en : ta),
     way = (mode) => t(mode === "Bank" ? "bank" : mode, optionsTa[mode]);
   const billLines = (b) => [
     `${t("Total", "மொத்தம்")}: ${rupees(b.total)}`,
@@ -112,8 +131,6 @@ export function messageFor(data, { kind, ref, customer }, { today, shop, phone }
     b.due > 0 && `${t("Due date", "கெடு தேதி")}: ${dated(dueDateOf(b))}`,
   ];
   // One bill has a line for each figure. Several bills take two lines each.
-  const listed = row.bills.slice(0, mostBills),
-    rest = row.bills.slice(mostBills);
   const late = (b) => b.days > 0 && ` (${b.days === 1 ? t("1 day late", "1 நாள் தாமதம்") : t(`${b.days} days late`, `${b.days} நாள் தாமதம்`)})`;
   const list =
     row.bills.length === 1
@@ -130,16 +147,13 @@ export function messageFor(data, { kind, ref, customer }, { today, shop, phone }
           `${t("Total remaining", "மொத்த நிலுவை")}: ${rupees(row.due)}`,
         ];
   const checking = row.checking > 0 && `${t("Being verified", "சரிபார்ப்பில் உள்ளது")}: ${rupees(row.checking)}`;
-  let body,
-    bills = listed;
+  let body;
   if (kind === "cancelled") {
-    bills = [bill];
     body = [
       t(`This bill is cancelled: ${bill.bill} (${rupees(bill.total)}).`, `இந்த பில் ரத்து செய்யப்பட்டது: ${bill.bill} (${rupees(bill.total)}).`),
       t("If you got a message about it, please ignore it.", "அதைப் பற்றிய செய்தி வந்திருந்தால், பொருட்படுத்த வேண்டாம்."),
     ];
   } else if (kind === "bill") {
-    bills = [bill];
     const mine = checkingOf(data, id).filter((r) => bill.lines.some((l) => l.id === r.target)),
       amount = Math.min(bill.due, add(mine, "amount"));
     body = [
@@ -190,17 +204,35 @@ export function messageFor(data, { kind, ref, customer }, { today, shop, phone }
     t("Thank you.", "நன்றி."),
     phone && `${t("Phone", "தொலைபேசி")}: ${phone}`,
   ];
-  return {
-    customer: id,
-    name: row.name,
-    phone: whatsappNumber(row.phone),
-    lang,
-    paused: row.paused && row.promise,
-    bills: bills.map((b) => b.id),
-    text: text.filter((x) => x != null && x !== false).filter((x, i, all) => x || all[i - 1]).join("\n"),
-  };
+  return text.filter((x) => x != null && x !== false).filter((x, i, all) => x || all[i - 1]).join("\n");
+}
+
+// Keep every original audit event. Count one reminder per customer and day,
+// with distinct records for individual bills, receipts and cancellations.
+export const reminderKey = (day, p) =>
+  JSON.stringify([day, p.customer, p.kind, p.kind === "due" ? "" : p.ref || p.bills?.[0]]);
+
+export function reminderRows(events) {
+  const rows = [], groups = new Map();
+  for (const e of events) {
+    if (e.type !== "reminder" || e.status !== "posted" || !languages.includes(e.p.lang)) {
+      rows.push(e);
+      continue;
+    }
+    const key = reminderKey(e.day, e.p);
+    if (!groups.has(key)) {
+      const row = { ...e, opened: {} };
+      groups.set(key, row);
+      rows.push(row);
+    }
+    const row = groups.get(key);
+    row.opened[e.p.lang] = Math.max(row.opened[e.p.lang] || 0, e.openedAt ?? e.at);
+    row.at = Math.max(row.at, e.at);
+  }
+  return rows;
 }
 // The owner opened a message that had this bill in it.
 export const openedBefore = (bill) => bill.lines.some((l) => l.messaged);
 export const cancelToTell = (bill) =>
-  bill.cancelled && openedBefore(bill) && !bill.lines.some((l) => l.cancelTold);
+  bill.cancelled && openedBefore(bill) &&
+  !bill.lines.some((l) => l.cancelTold && (!l.cancelLanguages || languages.every((lang) => l.cancelLanguages.includes(lang))));

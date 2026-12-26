@@ -1386,6 +1386,19 @@ select {
 .dues-table .late { color: #a24831; font-weight: 600; }
 .dues-table tfoot :is(th, td) { background: #f7f8f4; }
 .modal-foot a.button { text-decoration: none; }
+.message-tabs, .message-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.message-tabs { background: #edf1eb; padding: 4px; border-radius: 10px; margin-bottom: 10px; }
+.message-tabs button { padding: 9px 4px; border-radius: 7px; font-weight: 600; color: #44584b; }
+.message-tabs [aria-selected="true"] { color: #154b34; background: white; box-shadow: 0 1px 4px #18382425; }
+.message-actions { flex: 1 1 300px; }
+.message-actions > div { display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
+.message-actions .button { width: 100%; padding: 9px 5px; min-height: 44px; text-align: center; white-space: normal; }
+.message-actions time { display: flex; align-items: center; justify-content: center; gap: 4px; color: #2f6a3a; margin-top: 5px; font-weight: 600; font-size: 13px; }
+@media (max-width: 480px) {
+  .message-foot { padding: 10px; }
+  .message-actions { order: -1; flex-basis: 100%; }
+  .message-actions .button { font-size: 13px; }
+}
 .message-wait { padding: 26px 22px; margin: 0; }
 .message-to { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 0 10px; font-size: 14px; }
 .message-to .whole { white-space: nowrap; }

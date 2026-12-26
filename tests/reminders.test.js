@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { creditFor, viewFor, memoryStore } from "../functions/ledger.js";
-import { dues, messageFor, reminders, whatsappLink } from "../src/reminders.js";
+import { cancelToTell, dues, messageFor, reminderRows, reminders, whatsappLink } from "../src/reminders.js";
 import { say } from "../src/messages.js";
 import { dayOf, shop } from "./support/ledger-shop.mjs";
 const about = { shop: "Visagam Building Materials", phone: "90000 00000" };
@@ -21,6 +21,64 @@ const text = (s, ask, day = today) => messageFor(s.data, ask, { today: day, ...a
 const has = (message, ...parts) => {
   for (const part of parts) assert(message?.includes(part), `"${part}" is missing in:\n${message}`);
 };
+
+test("Tamil and English share the bills, dates and money in all four WhatsApp messages", async () => {
+  const s = await shop();
+  const customer = "Ravi குமார்", shopName = "கடை VBM & Co";
+  await owes(s, customer, [[3, 500], [-4, 700]], { lang: "English" });
+  const bill = await s.bill(2, { customer, newCustomer: false, payLater: true, digital: 50000 });
+  const receipt = await s.cash(15000, { customer });
+  const check = (ask, numbers) => {
+    const m = messageFor(s.data, ask, { today, ...about, shop: shopName });
+    assert.equal(m.lang, "English");
+    const { Tamil, English } = m.texts;
+    const facts = (text) => (text.match(/₹[\d,.]+|\d{2}-\d{2}-\d{4}|VB-\d+/g) || []).sort();
+    assert.deepEqual(facts(Tamil), facts(English));
+    for (const body of [Tamil, English]) has(body, shopName, customer, ...numbers);
+    const prose = (body) => [customer, shopName, ...numbers].reduce((str, name) => str.replaceAll(name, ""), body);
+    assert.doesNotMatch(prose(Tamil), /[A-Za-z]/);
+    assert.doesNotMatch(prose(English), /[\u0B80-\u0BFF]/);
+    assert.match(Tamil, /வணக்கம்/);
+    assert.match(English, /Dear/);
+    return m;
+  };
+  const number = s.data.loads[bill.load].bill;
+  check({ kind: "bill", ref: bill.load }, [number, "₹2,000", "14-12-2026"]);
+  const all = [number, customer + " 1", customer + " 2"];
+  check({ kind: "paid", ref: receipt.id }, [...all, "C-2", "₹150", "07-12-2026"]);
+  check({ kind: "due", customer }, all);
+  await s.run("reminder", { customer, kind: "bill", bills: [bill.load], lang: "English" });
+  await s.run("cancelBill", { ref: bill.load, reason: "Wrong" });
+  check({ kind: "cancelled", ref: bill.load }, [number, "₹2,000"]);
+  for (const lang of ["Tamil", "English"]) {
+    await s.run("reminder", { customer, kind: "cancelled", ref: bill.load, bills: [bill.load], lang });
+    assert.equal(cancelToTell({ cancelled: true, lines: [s.data.loads[bill.load]] }), lang === "Tamil");
+  }
+});
+
+test("one daily reminder retains both opening times, separate receipts and delayed offline opens", async () => {
+  const s = await shop();
+  const open = (lang, more = {}, opts) => s.run("reminder", {
+    customer: "Regular", kind: "due", bills: [], lang, ...more,
+  }, s.who.owner, opts);
+  const first = await open("Tamil");
+  await open("English");
+  const rows = () => reminderRows(Object.values(s.data.events)).filter((e) => e.type === "reminder");
+  assert.equal(rows().length, 1);
+  assert.equal(rows()[0].opened.Tamil, s.data.events[first.id].at);
+  assert(rows()[0].opened.English > rows()[0].opened.Tamil);
+  assert.equal(s.data.customers.Regular.reminded, today);
+  await assert.rejects(open("Other"));
+  await open("Tamil", { kind: "paid", ref: "R1" });
+  await open("English", { kind: "paid", ref: "R2" });
+  s.goTo(2);
+  await open("English");
+  const created = Date.parse("2026-12-07T11:45:00+05:30");
+  await open("Tamil", {}, { day: 1, event: { offline: true, created } });
+  assert.equal(rows().length, 4);
+  assert.equal(rows().find((e) => e.day === today && e.p.kind === "due").opened.Tamil, created);
+  assert.equal(s.data.customers.Regular.reminded, dayOf(2));
+});
 
 test("dues are split by how late they are, with the worst customer first", async () => {
   const s = await shop();

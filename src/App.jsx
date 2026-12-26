@@ -79,7 +79,7 @@ import { ExportLists, ImportCustomers } from "./Lists.jsx";
 import { Reconcile, OpeningImport } from "./Reconcile.jsx";
 import { Approval, CreditToday, ToVerify, UnverifiedList } from "./Approval.jsx";
 import { Dues, Message, maySend } from "./Dues.jsx";
-import { openedBefore } from "./reminders.js";
+import { openedBefore, reminderRows } from "./reminders.js";
 import "./style.css";
 const pages = [
   ["overview", "Overview", "மேலோட்டம்", LayoutDashboard],
@@ -700,7 +700,11 @@ function columns(table, data, ta) {
       ["Reason", "காரணம்", (r) => r.reason || "—"],
     ],
     events: [
-      ["Entry", "பதிவு", (r) => entry(r.type)],
+      ["Entry", "பதிவு", (r) => r.opened ? (
+        <>{entry(r.type)} · {data.customers[r.p.customer]?.name || r.p.customer}
+          <small>{[r.opened.Tamil && "தமிழ்", r.opened.English && "English"].filter(Boolean).join(" · ")}</small>
+        </>
+      ) : entry(r.type)],
       ["Date", "தேதி", (r) => D(r.day)],
       ["By", "பதிவாளர்", (r) => P(r.uid)],
       ["Status", "நிலை", (r) => (ta && statusTa[r.status]) || r.status],
@@ -1242,7 +1246,7 @@ export default function App() {
         ? toVerify
         : table === "loads"
           ? billsOf(data)
-          : Object.values(data[table] || {});
+          : table === "events" ? reminderRows(Object.values(data.events)) : Object.values(data[table] || {});
   // Newest first. Rows without a time keep the order they were saved in.
   const madeAt = (x) => x.at ?? x.seq ?? (x.day ? Date.parse(x.day) : 0);
   const filtered = values
@@ -1615,7 +1619,7 @@ export default function App() {
         ) : modal.id === "statement" ? (
           <PrintStatement row={modal.row} {...{ data, queue, actor, act, ta }} onClose={() => A(null)} />
         ) : modal.id === "message" ? (
-          <Message ask={modal.ask} {...{ data, updated: state.cache.updated, online, t, ta, act }} onClose={() => A(null)} />
+          <Message ask={modal.ask} {...{ data, queue, updated: state.cache.updated, online, t, ta, act }} onClose={() => A(null)} />
         ) : modal.id === "slip" ? (
           <PrintSlip event={modal.row} {...{ data, queue, ta, auto: modal.auto }} onClose={() => A(null)} />
         ) : modal.id === "importCustomers" ? (
