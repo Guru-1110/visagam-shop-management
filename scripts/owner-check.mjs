@@ -50,6 +50,13 @@ const checks = {
     assert.equal(await list.getByRole("columnheader", { name: "Still to pay" }).count(), 1);
     assert.equal(await row.locator("td").nth(2).innerText(), "₹20,000");
     assert.match(await row.innerText(), new RegExp(`${bills[0].bill}[^]*₹20,000[^]*Cashier`));
+    const payment = await shop.post(c.who, "receipt", {
+      customer: "New buyer", target: bills[0].id, mode: "Cash", amount: 500000, book: "devi", serial: 1,
+    });
+    assert.equal(payment.status, 200, payment.body.error);
+    await o.refresh();
+    await row.locator("td").nth(2).getByText("₹15,000").waitFor();
+    assert.equal(await row.locator("td").nth(1).innerText(), "₹20,000");
     await o.page.getByRole("button", { name: "தமிழ்" }).click();
     await list.getByRole("columnheader", { name: "இன்னும் செலுத்த வேண்டியது" }).waitFor();
     assert.deepEqual([...c.errors, ...o.errors], []);
@@ -192,7 +199,9 @@ const checks = {
     await dialog.waitFor({ state: "hidden" });
     assert.equal(shop.table("loads")[load.id].dispatched, 1000);
     await o.go("Overview");
-    await page.locator(".credit-today tbody tr").filter({ hasText: "No money" }).getByText("₹4,000").waitFor();
+    const credit = page.locator(".credit-today tbody tr").filter({ hasText: "No money" });
+    await credit.waitFor();
+    assert.deepEqual((await credit.locator("td").allInnerTexts()).slice(1, 3), ["₹4,000", "₹4,000"]);
     assert.deepEqual(o.errors, []);
   },
   "customers and old dues from a CSV file: one wrong row saves nothing, then all are saved": async () => {
