@@ -128,6 +128,17 @@ const checks = {
     assert.equal(Object.keys(await s.table("customers")).length, 501);
     assert.equal((await s.post(cashier, "sale", s.sale("L1"))).status, 200);
   },
+  "a cashier cannot change owner settings even by posting a valid request directly": async () => {
+    const s = await realShop();
+    const settings = { scope: "Pilot", stage: "2", newLimit: 250000, payDays: 10, askOwner: true, holdDelivery: false };
+    const before = await s.table("settings");
+    const result = await s.post(s.who.cashier, "policy", settings);
+    assert.deepEqual([result.status, result.body.error], [422, "This action requires another role"]);
+    assert.deepEqual(await s.table("settings"), before);
+    await s.must(s.who.owner, "policy", settings);
+    const saved = (await s.table("settings")).shop;
+    for (const [key, value] of Object.entries(settings)) assert.equal(saved[key], value, key);
+  },
   "every role can do only its own work, on the server": async () => {
     const s = await yard();
     for (const [type, allowed] of Object.entries(roles)) {

@@ -313,6 +313,16 @@ const checks = {
     assert.equal(of("receipts", "Offline buyer")[0].amount, 100000);
     assert.deepEqual(c.errors, []);
   },
+  "a cashier can open the settings page but cannot edit owner settings": async () => {
+    const c = await person("settings-cashier", "cashier");
+    await c.go("Shop settings");
+    const content = c.page.locator(".content");
+    await c.page.locator(".ops-line").waitFor();
+    // Include buttons inside closed More actions menus.
+    for (const name of ["Shop settings", "Manage access", "Opening balance", "Encrypted backup"])
+      assert.equal(await content.locator("button").filter({ hasText: name }).count(), 0, name);
+    assert.deepEqual(c.errors, []);
+  },
   "the owner sets the new-customer limit and days to pay, and approves one bill on the form": async () => {
     const o = await counter("anna", "owner"),
       { page, dialog } = o;
