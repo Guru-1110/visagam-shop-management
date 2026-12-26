@@ -110,8 +110,9 @@ npm run check:release
 You must see two lines that start with `PASS`.
 
 3. Open the Cloudflare dashboard → **Workers & Pages** → the shop's project → **Create a new deployment** → **Production**. Drag the folder `D:\Visagam Building Materials\dist-free` into the box. Select **Save and deploy**.
-4. On each phone, close the app fully and open it again, **two times**. The first time still shows the old app. The new app shows **Try with sample data** under the page title. The old app says **Practice** there.
-5. Select a customer's old bill. The amounts must be the same as before.
+4. On each phone, stay online. Open the app, close it fully, then **open it a second time**. The first visit may show the old app or an error while the phone downloads the update. The new app shows **Try with sample data** under the page title. If needed, wait a few seconds online and reopen it. **Do not clear site data.** The phone may have entries waiting to sync.
+5. **Reload** the page. Check that the shop opens and an old bill shows the same amounts as before.
+6. Close the app fully, switch on **airplane mode** with Wi-Fi off, then open the app again. The shop and the same bill must open without a connection. Turn airplane mode off and check that sync resumes.
 
 ## 5. First setup
 
