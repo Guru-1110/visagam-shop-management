@@ -1,7 +1,8 @@
 // Builds the public demo with the real command and uses it as a visitor would.
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { loadEnv } from "vite";
@@ -16,19 +17,19 @@ const browser = await chromium.launch({
 const morning = Date.parse("2026-12-24T09:00:00+05:30"),
   oneDay = 86400000;
 
-async function visitor({ width = 390, time } = {}) {
+async function visitor({ width = 390, time, address = site.address } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 844 } });
   if (time) await ctx.clock.setFixedTime(time);
   const self = { ctx, errors: [], outside: [] };
   ctx.on("request", (r) => {
-    if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(site.address)) self.outside.push(r.url());
+    if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(address)) self.outside.push(r.url());
   });
   self.tab = async () => {
     const page = await ctx.newPage();
     page.setDefaultTimeout(10000);
     page.on("pageerror", (e) => self.errors.push(e.message));
     page.on("dialog", (d) => d.accept());
-    await page.goto(site.address);
+    await page.goto(address);
     await page.getByRole("heading", { name: "Daily overview" }).waitFor();
     return page;
   };
@@ -64,6 +65,52 @@ const hasBill = async (page, customer) => {
 const fresh = (page) => page.getByText("Fresh sample data is ready").waitFor();
 
 const checks = {
+  "a stuck phone recovers after upload and keeps its bill offline": async () => {
+    const root = await mkdtemp(join(tmpdir(), "visagam-upgrade-"));
+    const oldSite = await serve(root);
+    try {
+      await cp("dist-demo", root, { recursive: true });
+      const path = join(root, "sw.js"), fixed = await readFile(path);
+      // Reproduce the old worker's redirected navigation response on this origin.
+      await writeFile(path, `
+        const shell = () => caches.open("visagam-shell-old");
+        self.oninstall = e => e.waitUntil(shell().then(c => c.addAll(["/index.html"])));
+        self.onactivate = e => e.waitUntil(self.clients.claim());
+        self.onfetch = e => {
+          if (e.request.mode === "navigate") e.respondWith(shell().then(c => c.match("/index.html")));
+        };`);
+      const v = await visitor({ address: oldSite.address });
+      await v.page.evaluate(() => navigator.serviceWorker.ready);
+      await bill(v.page, "Before upload");
+      await v.page.close();
+      const stuck = await v.ctx.newPage();
+      await assert.rejects(stuck.goto(oldSite.address), /net::ERR_FAILED/);
+      await stuck.close();
+      await writeFile(path, fixed);
+      // Only normal visits trigger the update. Leave the registration and all site data intact.
+      const retry = await v.ctx.newPage();
+      for (let i = 0; ; i++) {
+        try {
+          await retry.goto(oldSite.address);
+          break;
+        } catch (err) {
+          if (i >= 14 || !err.message.includes("net::ERR_FAILED")) throw err;
+          await new Promise((ok) => setTimeout(ok, 1000));
+        }
+      }
+      await retry.getByRole("heading", { name: "Daily overview" }).waitFor();
+      assert.deepEqual(await retry.evaluate(async () => [
+        (await caches.keys()).includes("visagam-shell-old"), !!(await caches.match("/")),
+      ]), [false, true]);
+      await retry.close();
+      await v.ctx.setOffline(true);
+      assert(await hasBill(await v.tab(), "Before upload"));
+      await v.ctx.close();
+    } finally {
+      await oldSite.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
   "Cloudflare redirect: open, close, reopen, reload and open offline": async () => {
     const redirect = await fetch(site.address + "/index.html", { redirect: "manual" });
     assert.equal(redirect.status, 308);
