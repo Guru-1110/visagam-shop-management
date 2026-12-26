@@ -64,6 +64,29 @@ const hasBill = async (page, customer) => {
 const fresh = (page) => page.getByText("Fresh sample data is ready").waitFor();
 
 const checks = {
+  "Cloudflare redirect: open, close, reopen, reload and open offline": async () => {
+    const redirect = await fetch(site.address + "/index.html", { redirect: "manual" });
+    assert.equal(redirect.status, 308);
+    assert.equal(redirect.headers.get("location"), "/");
+    const v = await visitor();
+    await v.page.evaluate(() => navigator.serviceWorker.ready);
+    await v.page.close();
+    const again = await v.tab();
+    await again.reload();
+    await again.getByRole("heading", { name: "Daily overview" }).waitFor();
+    await again.close();
+    await v.ctx.setOffline(true);
+    const offline = await v.tab();
+    await v.ctx.setOffline(false);
+    // Evict just the page. The next navigation must fall back to the network.
+    assert.equal(await offline.evaluate(async () => {
+      const name = (await caches.keys()).find((key) => key.startsWith("visagam-shell-"));
+      return (await caches.open(name)).delete("/");
+    }), true);
+    await offline.reload();
+    await offline.getByRole("heading", { name: "Daily overview" }).waitFor();
+    assert.deepEqual(v.errors, []);
+  },
   "opened the next day: the sample data is from today and a new bill saves": async () => {
     const v = await visitor({ time: morning });
     await bill(v.page, "First day visitor");

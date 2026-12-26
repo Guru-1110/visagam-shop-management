@@ -13,6 +13,10 @@ const types = {
 export async function serve(root) {
   const site = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, "http://localhost");
+    if (pathname === "/index.html") {
+      res.writeHead(308, { Location: "/" }).end();
+      return;
+    }
     try {
       const path = resolve(root, "." + (pathname === "/" ? "/index.html" : pathname));
       if (!path.startsWith(root)) throw Error();
