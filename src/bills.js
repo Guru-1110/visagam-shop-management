@@ -131,12 +131,17 @@ export const creditGivenOn = (data, day) =>
   rows(data, "loads")
     .filter((l) => !l.cancelled)
     .flatMap((l) => {
-      const row = (amount, dueDate, by, at) => ({ id: l.id, bill: l.bill, customer: l.customer, amount, dueDate, by, at });
+      // A later credit release covers only the balance above the original grant.
+      // Keep the two portions separate so the same debt is never shown twice.
+      const row = (amount, dueDate, by, at, due) => ({
+        id: l.id, bill: l.bill, customer: l.customer, amount, dueDate, by, at,
+        stillToPay: Math.min(amount, due),
+      });
       return [
-        l.day === day && l.granted > 0 && row(l.granted, l.dueDate, l.by, l.at),
+        l.day === day && l.granted > 0 && row(l.granted, l.dueDate, l.by, l.at, l.due),
         // Bank money that was allowed on credit later. It is credit only while it is not paid.
         l.release && l.due > (l.granted || 0) && businessDay(new Date(l.release.at)) === day &&
-          row(l.release.amount, l.release.dueDate, l.release.by, l.release.at),
+          row(l.release.amount, l.release.dueDate, l.release.by, l.release.at, l.due - (l.granted || 0)),
       ];
     })
     .filter(Boolean)

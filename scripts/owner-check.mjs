@@ -47,7 +47,11 @@ const checks = {
     const [shown, added] = await total();
     assert.equal(shown, added);
     const row = list.locator("tbody tr").filter({ hasText: "New buyer" });
+    assert.equal(await list.getByRole("columnheader", { name: "Still to pay" }).count(), 1);
+    assert.equal(await row.locator("td").nth(2).innerText(), "₹20,000");
     assert.match(await row.innerText(), new RegExp(`${bills[0].bill}[^]*₹20,000[^]*Cashier`));
+    await o.page.getByRole("button", { name: "தமிழ்" }).click();
+    await list.getByRole("columnheader", { name: "இன்னும் செலுத்த வேண்டியது" }).waitFor();
     assert.deepEqual([...c.errors, ...o.errors], []);
   },
   "an empty box, a wrong password and a refusal are told in simple English and Tamil": async () => {

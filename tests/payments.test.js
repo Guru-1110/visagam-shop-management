@@ -104,6 +104,10 @@ test("not received: the deputy can allow the bill on credit, and it is in the da
   await s.run("notReceived", { ref: bank(b) });
   s.goTo(2);
   await s.run("allowDelivery", { ref: b.load, dueDate: "2026-12-20" }, s.who.deputy);
+  const balances = () => [1, 2].map((n) => creditGivenOn(s.data, dayOf(n))[0].stillToPay);
+  assert.deepEqual(balances(), [200000, 300000]);
+  await s.cash(100000, { customer: "New person", target: b.load });
+  assert.deepEqual(balances(), [200000, 200000]);
   assert.equal(deliveryFor(s.data, s.data.loads[b.load]), "clear");
   assert.deepEqual(creditGivenOn(s.data, dayOf(2)).map((x) => [x.customer, x.amount, x.dueDate, x.by]), [["New person", 300000, "2026-12-20", "deputy"]]);
   assert.equal((await s.send(b.load)).status, "posted");

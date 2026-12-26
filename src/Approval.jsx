@@ -165,13 +165,14 @@ export function CreditToday({ data, t, ta, act }) {
               <tr>
                 <th>{t("Customer", "வாடிக்கையாளர்")}</th>
                 <th>{t("Amount", "தொகை")}</th>
+                <th>{t("Still to pay", "இன்னும் செலுத்த வேண்டியது")}</th>
                 <th>{t("Due date", "கெடு தேதி")}</th>
                 <th>{t("Bill made by", "பில் போட்டவர்")}</th>
               </tr>
             </thead>
             <tbody>
               {list.map((x) => (
-                <tr key={x.id}>
+                <tr key={x.id + ":" + x.at}>
                   <td className="row-key">
                     <button className="text-btn" onClick={() => act("print", { row: data.loads[x.id], table: "loads" })}>
                       {data.customers[x.customer]?.name || x.customer}
@@ -179,6 +180,7 @@ export function CreditToday({ data, t, ta, act }) {
                     <small>{x.bill}</small>
                   </td>
                   <td><b>{rupees(x.amount)}</b></td>
+                  <td>{rupees(x.stillToPay)}</td>
                   <td>{dateLabel(x.dueDate, ta)}</td>
                   <td>{personName(data, x.by, ta)}</td>
                 </tr>

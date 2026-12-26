@@ -101,7 +101,11 @@ test("credit given today: customer, amount, due date and who made the bill", asy
   const list = () => creditGivenOn(s.data, dayOf(2)).map((x) => [x.customer, x.amount, x.dueDate, x.by]);
   assert.deepEqual(list(), [["Regular", 400000, "2026-12-20", "owner"], ["New person", 300000, week, "cashier"]]);
   // Paying it back the same day does not change what was given.
-  await s.cash(300000, { customer: "New person", target: a.load });
+  const balance = () => creditGivenOn(s.data, dayOf(2)).find((x) => x.id === a.load);
+  await s.cash(120000, { customer: "New person", target: a.load });
+  assert.deepEqual([balance().amount, balance().stillToPay], [300000, 180000]);
+  await s.cash(180000, { customer: "New person", target: a.load });
+  assert.deepEqual([balance().amount, balance().stillToPay], [300000, 0]);
   assert.equal(list().length, 2);
   assert.equal(creditGivenOn(s.data, dayOf(2))[0].bill, s.data.loads[b.load].bill);
   // A bill the owner approved shows the person who made it.
