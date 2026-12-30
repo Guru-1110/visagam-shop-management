@@ -17,3 +17,21 @@ supabase/functions/_shared/
 *.pem
 *.key
 *service-account*.json
+
+# Local recovery files and ledger downloads
+*.encrypted.json
+*.dpapi
+*recovery-key*.txt
+password.txt
+visagam-workspace*.json
+visagam-device-queue*.json
+visagam-*.csv
+visagam-pages-upload*.zip
+
+# Private planning and handoff notes
+/AGENTS.md
+/CLAUDE.md
+/PLAN.md
+/PROJECT_PLAN.md
+/PROGRESS.md
+/TASKS.md
