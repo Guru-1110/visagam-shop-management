@@ -172,6 +172,7 @@ const checks = {
     await o.refresh();
     await o.go("Dues");
     await o.ask(o.row("Fresh dues"));
+    await dialog.locator("time").nth(1).waitFor();
     assert.equal(await dialog.locator("time").count(), 2, "opening times survive a reload");
     await o.close();
     await o.go("Shop settings");
